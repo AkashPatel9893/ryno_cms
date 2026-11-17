@@ -28,7 +28,7 @@ export function DriverVerificationScreen({
         href="/partners"
         className="text-button inline-flex w-fit items-center gap-2"
       >
-        <ArrowLeft size={16} aria-hidden="true" /> Back to partners
+        <ArrowLeft size={16} aria-hidden="true" /> Back to drivers
       </Link>
       {driver.data ? (
         <DriverReviewPanel

@@ -17,13 +17,18 @@ import {
 } from "@/lib/cms/client";
 import { DashboardScreen } from "@/features/dashboard/components/dashboard-screen";
 import { OrdersScreen } from "@/features/orders/components/orders-screen";
-import { PartnersScreen } from "@/features/partners/components/partners-screen";
+import { CustomersScreen } from "@/features/customers/components/customers-screen";
+import { DriversScreen } from "@/features/partners/components/drivers-screen";
+import { SafetyScreen } from "@/features/safety/components/safety-screen";
+import { LiveMapScreen } from "@/features/live-map/components/live-map-screen";
+import { PricingScreen } from "@/features/pricing/components/pricing-screen";
+import { ZonesScreen } from "@/features/zones/components/zones-screen";
+import { StaffScreen } from "@/features/staff/components/staff-screen";
+import { PaymentsReportsScreen } from "@/features/payments/components/payments-reports-screen";
 import { DriverVerificationScreen } from "@/features/partners/components/driver-verification-screen";
-import { ReportsScreen } from "@/features/reports/components/reports-screen";
 import { AnalyticsScreen } from "@/features/analytics/components/analytics-screen";
 import { MarketingScreen } from "@/features/marketing/components/marketing-screen";
 import { DataScreen } from "@/features/data/components/data-screen";
-import { PaymentsScreen } from "@/features/payments/components/payments-screen";
 import { SupportScreen } from "@/features/support/components/support-screen";
 import { PeriodControl } from "@/components/cms/period-control";
 import { AccountMenu } from "@/components/cms/account-menu";
@@ -32,7 +37,11 @@ import { BackendHealth } from "@/components/cms/backend-health";
 import { Modal } from "@/components/cms/modal";
 import { LoginGate } from "@/features/auth/components/login-gate";
 import { Sidebar } from "@/components/cms/sidebar";
-import { sections, descriptions } from "@/components/cms/navigation";
+import {
+  descriptions,
+  navItems,
+  type Section,
+} from "@/components/cms/navigation";
 import { reportingPeriods } from "@/lib/cms/reporting-periods";
 import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import {
@@ -45,14 +54,14 @@ import { RecordDetail } from "@/components/cms/ui";
 import { Spinner } from "@/components/ui/spinner";
 
 export default function Workspace({
-  initialSection = "dashboard",
+  section = "Dashboard",
   verificationDriverId,
 }: {
-  initialSection?: string;
+  section?: Section;
   verificationDriverId?: string;
 }) {
-  const section =
-    sections.find((s) => s.toLowerCase() === initialSection) || "Dashboard";
+  const sectionLabel =
+    navItems.find((item) => item.section === section)?.label ?? section;
   const dispatch = useAppDispatch();
   const queryClient = useQueryClient();
   const { mobileNavigationOpen: mobile, period } = useAppSelector(
@@ -174,8 +183,6 @@ export default function Workspace({
       <DashboardScreen {...{ period, actions }} />
     ) : section === "Orders" ? (
       <OrdersScreen key={period.from + period.to} {...{ period, actions }} />
-    ) : section === "Reports" ? (
-      <ReportsScreen {...{ period, actions }} />
     ) : section === "Marketing" ? (
       <MarketingScreen {...{ period, actions }} />
     ) : section === "Partners" && verificationDriverId ? (
@@ -184,16 +191,31 @@ export default function Workspace({
         actions={actions}
       />
     ) : section === "Partners" ? (
-      <PartnersScreen key={period.from + period.to} {...{ period, actions }} />
+      <DriversScreen key={period.from + period.to} {...{ period, actions }} />
+    ) : section === "Customers" ? (
+      <CustomersScreen key={period.from + period.to} {...{ period, actions }} />
+    ) : section === "Zones" ? (
+      <ZonesScreen {...{ period, actions }} />
     ) : section === "Analytics" ? (
       <AnalyticsScreen {...{ period, actions }} />
     ) : section === "Data" ? (
       <DataScreen {...{ period, actions }} />
     ) : section === "Payments" ? (
-      <PaymentsScreen {...{ period, actions }} />
-    ) : (
+      <PaymentsReportsScreen
+        key={"payments" + period.from + period.to}
+        {...{ period, actions }}
+      />
+    ) : section === "Staff" ? (
+      <StaffScreen {...{ period, actions }} />
+    ) : section === "Pricing" ? (
+      <PricingScreen {...{ period, actions }} />
+    ) : section === "Live map" ? (
+      <LiveMapScreen {...{ period, actions }} />
+    ) : section === "Safety" ? (
+      <SafetyScreen {...{ period, actions }} />
+    ) : section === "Support" ? (
       <SupportScreen {...{ period, actions }} />
-    );
+    ) : null;
   if (!sessionChecked) {
     return (
       <div
@@ -247,7 +269,7 @@ export default function Workspace({
             </button>
             <span>Workspace</span>
             <span>/</span>
-            <strong>{section}</strong>
+            <strong>{sectionLabel}</strong>
           </div>
           <div className="header-right">
             <span className="updated">
@@ -280,7 +302,9 @@ export default function Workspace({
         <main>
           <div className="page-heading">
             <div>
-              <h1>{verificationDriverId ? "Rider verification" : section}</h1>
+              <h1>
+                {verificationDriverId ? "Rider verification" : sectionLabel}
+              </h1>
               <p>
                 {verificationDriverId
                   ? "Review documents and onboarding details."

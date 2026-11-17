@@ -1,172 +1,230 @@
 "use client";
-import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 import {
   api,
-  dateLabel,
-  dateTime,
   label,
   number,
-  phoneOf,
   query,
   rupees,
   useApi,
   type Aggregate,
   type Dashboard,
-  type Page,
-  type Row,
 } from "@/lib/cms/client";
-import {
-  Badge,
-  Cell,
-  Chart,
-  LoadState,
-  Panel,
-  Stats,
-  Table,
-  TextButton,
-} from "@/components/cms/ui";
+import { LoadState } from "@/components/cms/ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
+import { ColumnChart, DashCard, KpiRow } from "@/components/cms/ops-ui";
+
+type Cancellations = {
+  total: number;
+  cancellation_rate_percent: string | null;
+  items: { actor_type: string; reason_code: string; count: number }[];
+};
+type Demand = { series: { date: string; bookings_count: number }[] };
+type DriverRow = { availability: string };
+type Alert = {
+  id: string;
+  severity: string;
+  status: string;
+  title: string;
+  occurrence_count: number;
+};
+type Pending = { driver_id?: string; verification_id?: string };
+
+const weekday = new Intl.DateTimeFormat("en-IN", {
+  weekday: "short",
+  timeZone: "Asia/Kolkata",
+});
+const dayMonth = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  timeZone: "Asia/Kolkata",
+});
+
 export function DashboardScreen({ period, actions }: ScreenProps) {
-  const state = useApi<[Aggregate<Dashboard>, Page<Row>]>([
-    `/admin/dashboard?${query(period)}`,
-    "/admin/web-enquiries?limit=3",
+  const range = query(period);
+  const state = useApi<
+    [
+      Aggregate<Dashboard>,
+      Aggregate<Cancellations>,
+      Aggregate<Demand>,
+      Aggregate<{ items: DriverRow[]; total_count: number }>,
+      { items: Alert[] },
+      Pending[],
+      Pending[],
+    ]
+  >([
+    `/admin/dashboard?${range}`,
+    `/admin/analytics/cancellations?${range}`,
+    `/admin/analytics/demand?${range}`,
+    `/admin/analytics/drivers?${range}&limit=200`,
+    "/admin/alerts",
+    "/admin/onboarding/pending?limit=100",
+    "/admin/verifications/pending?limit=100",
   ]);
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
-  const [response, enquiries] = state.data;
-  const d = response.data;
+  const [dash, cancel, demand, drivers, alerts, onboarding, verifications] =
+    state.data;
+  const d = dash.data;
+  const c = cancel.data;
+
+  const delivered = d.counts_by_group.DELIVERED ?? 0;
+  const revenue = Number(d.gross_fare_revenue || 0);
+  const free = drivers.data.items.filter(
+    (x) => x.availability === "AVAILABLE",
+  ).length;
+  const busy = drivers.data.items.filter(
+    (x) => x.availability === "ASSIGNED",
+  ).length;
+  const topReason = [...c.items].sort((a, b) => b.count - a.count)[0];
+  const openAlerts = alerts.items.filter((a) => a.status === "OPEN");
+  const waiting = d.counts_by_group.UNASSIGNED ?? 0;
+
   return (
-    <>
-      <Stats
+    <div className="dash">
+      <KpiRow
         items={[
           {
-            label: "Delivered fare revenue",
+            label: "Delivered revenue",
             value: rupees(d.gross_fare_revenue),
-            note: dateLabel(period),
+            note: delivered
+              ? `${number(delivered)} delivered · avg fare ${rupees(revenue / delivered)}`
+              : "No deliveries in this period",
           },
           {
-            label: "Snapshot-day revenue",
-            value: rupees(d.today_gross_fare_revenue),
-            note: `${d.today_date} · delivered fares`,
-          },
-          {
-            label: "Bookings · selected period",
+            label: "Bookings",
             value: number(d.bookings_count),
             note: `B2C ${number(d.bookings_by_customer_type.INDIVIDUAL)} · B2B ${number(d.bookings_by_customer_type.BUSINESS)}`,
           },
           {
-            label: "Snapshot-day bookings",
-            value: number(d.today_bookings_count),
-            note: `${number(d.today_counts_by_group.DELIVERED)} delivered · ${d.today_date}`,
+            label: "Cancellation rate",
+            value: c.cancellation_rate_percent
+              ? `${Number(c.cancellation_rate_percent).toFixed(1)}%`
+              : "0%",
+            note: topReason
+              ? `Top reason: ${label(topReason.reason_code).toLowerCase()}`
+              : "No cancellations",
+          },
+          {
+            label: "Drivers online now",
+            value: number(free + busy),
+            note: `${free} free · ${busy} on delivery`,
           },
         ]}
       />
-      <div className="mini-stats">
-        {["DELIVERED", "UNASSIGNED", "CONFIRMED", "ACTIVE", "CANCELLED"].map(
-          (key) => (
-            <div key={key}>
-              <h3>{label(key)}</h3>
-              <strong>{number(d.counts_by_group[key])}</strong>
-              <p>Selected booking cohort</p>
-            </div>
-          ),
-        )}
-      </div>
-      <div className="grid wide">
-        <div className="dashboard-stack">
-          <Panel
-            title="Revenue momentum"
-            sub={`${dateLabel(period)} · delivered fares`}
-          >
-            <Chart points={d.revenue_series} />
-          </Panel>
-          <Panel
-            title="Web enquiries"
-            sub={`${enquiries.total_count} enquiries · review and follow-up`}
-            action={<Badge orange>Web records</Badge>}
-          >
-            <Table
-              heads={[
-                "Contact",
-                "Reason",
-                "Enquiry details",
-                "Owner / received",
-                "Action",
-              ]}
-              rows={enquiries.items.map((r) => [
-                <Cell
-                  key="c"
-                  title={String(r.contact_name)}
-                  sub={phoneOf(r)}
-                />,
-                label(r.reason_code),
-                String(r.message),
-                <Cell
-                  key="t"
-                  title={label(r.status)}
-                  sub={dateTime(r.received_at)}
-                />,
-                <TextButton
-                  key="a"
-                  onClick={() =>
-                    actions.dialog({
-                      title: String(r.contact_name),
-                      fields: [
-                        {
-                          name: "status",
-                          label: "Follow-up status",
-                          options: [
-                            "NEW",
-                            "ASSIGNED",
-                            "FOLLOW_UP",
-                            "RESOLVED",
-                            "SPAM",
-                          ].map((value) => ({ value, label: label(value) })),
-                          value: String(r.status),
-                        },
-                        {
-                          name: "note",
-                          label: "Follow-up note",
-                          required: true,
-                        },
-                      ],
-                      submitLabel: "Save follow-up",
-                      submit: async (data) => {
-                        await api(`/admin/web-enquiries/${r.id}`, {
-                          method: "PATCH",
-                          body: JSON.stringify({
-                            status: data.get("status"),
-                            note: data.get("note"),
-                            reason: "CMS follow-up update",
-                          }),
-                        });
-                        actions.refresh();
-                        actions.notify("Follow-up saved.");
-                      },
-                    })
+
+      <div className="dash-grid">
+        <DashCard
+          title="Bookings per day"
+          sub={`${number(demand.data.series.reduce((n, p) => n + p.bookings_count, 0))} bookings · hover a bar for the date`}
+        >
+          <ColumnChart
+            points={demand.data.series.map((p) => {
+              const date = new Date(p.date + "T00:00:00+05:30");
+              return {
+                label:
+                  demand.data.series.length > 8
+                    ? dayMonth.format(date)
+                    : weekday.format(date),
+                value: p.bookings_count,
+                title: `${dayMonth.format(date)}: ${p.bookings_count} bookings`,
+              };
+            })}
+          />
+        </DashCard>
+
+        <DashCard
+          title="Needs attention"
+          sub={`${openAlerts.length + (onboarding.length ? 1 : 0) + (verifications.length ? 1 : 0) + (waiting ? 1 : 0)} items`}
+        >
+          <ul className="dash-attention">
+            {waiting > 0 && (
+              <li>
+                <span className="dash-tag dispatch">Dispatch</span>
+                <span className="dash-attention-text">
+                  {number(waiting)} {waiting === 1 ? "order is" : "orders are"}{" "}
+                  waiting for a driver
+                </span>
+                <Link href="/orders" className="dash-button">
+                  Assign
+                </Link>
+              </li>
+            )}
+            {onboarding.length > 0 && (
+              <li>
+                <span className="dash-tag kyc">KYC</span>
+                <span className="dash-attention-text">
+                  {onboarding.length} driver{" "}
+                  {onboarding.length === 1
+                    ? "application is"
+                    : "applications are"}{" "}
+                  waiting for review
+                </span>
+                <Link href="/partners" className="dash-button">
+                  Review
+                </Link>
+              </li>
+            )}
+            {verifications.length > 0 && (
+              <li>
+                <span className="dash-tag kyc">Docs</span>
+                <span className="dash-attention-text">
+                  {verifications.length}{" "}
+                  {verifications.length === 1
+                    ? "document needs"
+                    : "documents need"}{" "}
+                  a manual check
+                </span>
+                <Link href="/partners" className="dash-button">
+                  Review
+                </Link>
+              </li>
+            )}
+            {openAlerts.map((alert) => (
+              <li key={alert.id}>
+                <span
+                  className={
+                    "dash-tag " +
+                    (alert.severity === "CRITICAL" ? "sos" : "alert")
                   }
                 >
-                  Review{" "}
-                  <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                </TextButton>,
-              ])}
-            />
-          </Panel>
-        </div>
-        <Panel
-          title="Rides by business"
-          sub="B2C = individual · B2B = business"
-        >
-          <Table
-            heads={["Status", "B2C", "B2B"]}
-            rows={d.rides_by_customer_type_and_group.map((r) => [
-              label(r.status_group),
-              number(r.individual_count),
-              number(r.business_count),
-            ])}
-          />
-        </Panel>
+                  {alert.severity === "CRITICAL" ? "Critical" : "Alert"}
+                </span>
+                <span className="dash-attention-text">
+                  {alert.title}
+                  {alert.occurrence_count > 1 && (
+                    <small>
+                      {" "}
+                      · seen {number(alert.occurrence_count)} times
+                    </small>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="dash-button"
+                  onClick={async () => {
+                    await api(`/admin/alerts/${alert.id}/acknowledge`, {
+                      method: "POST",
+                    });
+                    actions.refresh();
+                    actions.notify("Alert acknowledged.");
+                  }}
+                >
+                  Acknowledge
+                </button>
+              </li>
+            ))}
+            {!waiting &&
+              !onboarding.length &&
+              !verifications.length &&
+              !openAlerts.length && (
+                <li className="dash-empty">
+                  All clear. Nothing needs you right now.
+                </li>
+              )}
+          </ul>
+        </DashCard>
       </div>
-    </>
+    </div>
   );
 }

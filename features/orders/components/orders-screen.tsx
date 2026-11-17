@@ -1,15 +1,11 @@
 "use client";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
-import { Input } from "@/components/ui/input";
 import { useState } from "react";
+import { Download } from "lucide-react";
 import {
-  dateLabel,
   dateTime,
   exportData,
   label,
   number,
-  phoneOf,
-  post,
   query,
   rupees,
   useApi,
@@ -17,336 +13,48 @@ import {
   type Order,
   type Page,
 } from "@/lib/cms/client";
-import {
-  Badge,
-  Button,
-  Cell,
-  LoadState,
-  Pager,
-  Panel,
-  Stats,
-  Table,
-  Tabs,
-  TextButton,
-} from "@/components/cms/ui";
+import { LoadState, Pager } from "@/components/cms/ui";
+import { DashCard } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
+import { OrderDetailPanel } from "./order-detail-panel";
+import { StatusPill } from "./order-status";
 
-const orderGroups = [
-  "",
-  "UNASSIGNED",
-  "CONFIRMED",
-  "ACTIVE",
-  "DELIVERED",
-  "CANCELLED",
-  "FAILED",
-];
-
-type ActiveTrip = {
-  id: string;
-  trip_number: string;
-  order_id: string;
-  driver_id: string;
-  status: string;
-  attempt_number: number;
-  created_at: string;
+type Summary = {
+  total_count: number;
+  counts_by_group: Record<string, number>;
+  cancellation_rate_percent: number | null;
 };
-
 type AdminAction = {
   id: string;
-  admin_user_id: string;
+  admin_user_id: string | null;
   action_type: string;
   entity_type: string;
   entity_id: string;
-  reason: string;
+  reason: string | null;
   created_at: string;
 };
 
-function cancelOrderDialog(actions: Actions, order: Order) {
-  actions.dialog({
-    title: `Cancel Order ${order.order_number}`,
-    body: (
-      <p className="muted">
-        Cancel order for {order.customer.display_name}. This will trigger
-        customer notification and any applicable refund.
-      </p>
-    ),
-    fields: [
-      {
-        name: "reason_code",
-        label: "Cancellation reason",
-        required: true,
-        options: [
-          {
-            value: "CUSTOMER_REQUEST",
-            label: "Customer requested cancellation",
-          },
-          { value: "NO_DRIVER_FOUND", label: "No nearby driver found" },
-          { value: "FRAUD_ALERT", label: "Suspected fraud or invalid address" },
-          { value: "OPS_CANCEL", label: "Operations manual intervention" },
-          { value: "OTHER", label: "Other reason" },
-        ],
-      },
-      {
-        name: "note",
-        label: "Internal operational note (optional)",
-      },
-    ],
-    submitLabel: "Confirm cancellation",
-    submit: async (form) => {
-      const reasonCode = String(form.get("reason_code") || "OPS_CANCEL");
-      const note = String(form.get("note") || "").trim();
-      await post(`/admin/orders/${order.id}/cancel`, {
-        reason_code: reasonCode,
-        ...(note ? { note } : {}),
-      });
-      actions.refresh();
-      actions.notify(`Order ${order.order_number} cancelled.`);
-    },
-  });
-}
-
-function assignDriverDialog(actions: Actions, order: Order) {
-  actions.dialog({
-    title: `Assign Driver to ${order.order_number}`,
-    body: (
-      <p className="muted">
-        Manually assign an approved driver to this unassigned booking.
-      </p>
-    ),
-    fields: [
-      {
-        name: "driver_id",
-        label: "Driver ID (UUID)",
-        required: true,
-      },
-      {
-        name: "reason",
-        label: "Assignment reason",
-        required: true,
-        value: "Manual ops dispatch",
-      },
-    ],
-    submitLabel: "Assign driver",
-    submit: async (form) => {
-      const driverId = String(form.get("driver_id") || "").trim();
-      const reason = String(form.get("reason") || "").trim();
-      if (!driverId) throw new Error("Driver ID is required.");
-      if (reason.length < 3)
-        throw new Error("Reason must be at least 3 characters.");
-      await post(`/admin/orders/${order.id}/assign`, {
-        driver_id: driverId,
-        reason,
-      });
-      actions.refresh();
-      actions.notify(`Driver assigned to order ${order.order_number}.`);
-    },
-  });
-}
-
-function reassignDriverDialog(actions: Actions, order: Order) {
-  actions.dialog({
-    title: `Reassign Order ${order.order_number}`,
-    body: (
-      <p className="muted">
-        Transfer this order to another driver, or leave driver empty to release
-        it to the pool.
-      </p>
-    ),
-    fields: [
-      {
-        name: "driver_id",
-        label: "New Driver ID (UUID - optional to unassign)",
-        required: false,
-      },
-      {
-        name: "reason",
-        label: "Reassignment reason",
-        required: true,
-        value: "Driver vehicle breakdown / requested release",
-      },
-    ],
-    submitLabel: "Confirm reassignment",
-    submit: async (form) => {
-      const driverId = String(form.get("driver_id") || "").trim() || null;
-      const reason = String(form.get("reason") || "").trim();
-      if (reason.length < 3)
-        throw new Error("Reason must be at least 3 characters.");
-      await post(`/admin/orders/${order.id}/reassign`, {
-        driver_id: driverId,
-        reason,
-      });
-      actions.refresh();
-      actions.notify(`Order ${order.order_number} reassigned.`);
-    },
-  });
-}
-
-function ActiveTripsPanel({ actions }: { actions: Actions }) {
-  const state = useApi<[ActiveTrip[]]>(["/admin/active-trips"]);
-  if (!state.data)
-    return <LoadState error={state.error} retry={actions.refresh} />;
-  const trips = state.data[0];
-  return (
-    <Panel
-      title="Live Active Trips"
-      sub={`${trips.length} trips currently underway on the road`}
-      action={
-        <Button onClick={actions.refresh}>
-          <RefreshCw size={14} className="inline mr-1" /> Refresh trips
-        </Button>
-      }
-    >
-      <Table
-        heads={[
-          "Trip Number",
-          "Order ID",
-          "Driver ID",
-          "Attempt",
-          "Trip Status",
-          "Started At",
-          "Actions",
-        ]}
-        rows={trips.map((t) => [
-          t.trip_number,
-          <TextButton
-            key="o"
-            onClick={() =>
-              actions.inspect(
-                `Order ${t.order_id}`,
-                `/admin/orders/${t.order_id}`,
-              )
-            }
-          >
-            {t.order_id.slice(0, 8)}…{" "}
-            <ArrowUpRight size={14} className="inline" />
-          </TextButton>,
-          <TextButton
-            key="d"
-            onClick={() =>
-              actions.inspect(
-                `Driver ${t.driver_id}`,
-                `/admin/drivers/${t.driver_id}`,
-              )
-            }
-          >
-            {t.driver_id.slice(0, 8)}…{" "}
-            <ArrowUpRight size={14} className="inline" />
-          </TextButton>,
-          `Attempt #${t.attempt_number}`,
-          <Badge key="s" orange>
-            {label(t.status)}
-          </Badge>,
-          dateTime(t.created_at),
-          <TextButton
-            key="a"
-            onClick={() =>
-              actions.inspect(
-                `Trip ${t.trip_number}`,
-                `/admin/orders/${t.order_id}`,
-              )
-            }
-          >
-            Inspect <ArrowUpRight size={14} className="inline" />
-          </TextButton>,
-        ])}
-        empty="No trips currently in flight. All deliveries completed or awaiting dispatch."
-      />
-    </Panel>
-  );
-}
-
-function AdminActionsPanel({
-  actions,
-  initialOrderId,
-}: {
-  actions: Actions;
-  initialOrderId: string;
-}) {
-  const [orderId, setOrderId] = useState(initialOrderId);
-  const [selectedOrderId, setSelectedOrderId] = useState(initialOrderId);
-  const params = new URLSearchParams({
-    entity_type: "order",
-    entity_id: selectedOrderId,
-  });
-  const state = useApi<[AdminAction[]]>(
-    [`/admin/admin-actions?${params}`],
-    Boolean(selectedOrderId),
-  );
-  return (
-    <Panel
-      title="Order actions audit"
-      sub="Find administrative actions for an order by its record ID."
-      action={
-        selectedOrderId ? (
-          <Button onClick={actions.refresh}>
-            <RefreshCw size={14} className="inline mr-1" /> Refresh log
-          </Button>
-        ) : undefined
-      }
-    >
-      <form
-        className="filters"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSelectedOrderId(orderId.trim());
-        }}
-      >
-        <Input
-          aria-label="Order record ID"
-          placeholder="Order record ID (UUID)"
-          value={orderId}
-          onChange={(event) => setOrderId(event.target.value)}
-          required
-          pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-          title="Enter a valid order record ID"
-        />
-        <button className="button primary" type="submit">
-          Find actions
-        </button>
-      </form>
-      {selectedOrderId &&
-        (!state.data ? (
-          <LoadState error={state.error} retry={actions.refresh} />
-        ) : (
-          <Table
-            heads={[
-              "Action Type",
-              "Target Entity",
-              "Admin User",
-              "Reason",
-              "Timestamp",
-            ]}
-            rows={state.data[0].map((a) => [
-              <Badge key="t" orange={a.action_type.includes("CANCEL")}>
-                {label(a.action_type)}
-              </Badge>,
-              <Cell
-                key="e"
-                title={label(a.entity_type)}
-                sub={a.entity_id || "—"}
-              />,
-              <span key="u" className="text-xs text-[var(--muted)]">
-                {a.admin_user_id || "System"}
-              </span>,
-              String(a.reason || "—"),
-              dateTime(a.created_at),
-            ])}
-            empty="No admin actions recorded for this order."
-          />
-        ))}
-    </Panel>
-  );
-}
+/** Status cards double as the status filter. */
+const groups = [
+  { group: "", name: "All orders" },
+  { group: "UNASSIGNED", name: "Searching" },
+  { group: "CONFIRMED", name: "Driver assigned" },
+  { group: "ACTIVE", name: "In transit" },
+  { group: "DELIVERED", name: "Delivered" },
+  { group: "CANCELLED", name: "Cancelled" },
+];
+const tabs = ["Order register", "Admin actions"] as const;
+type Tab = (typeof tabs)[number];
 
 export function OrdersScreen({ period, actions }: ScreenProps) {
-  const [view, setView] = useState(0); // 0: Order Register, 1: Live Active Trips, 2: Admin Actions
-  const [auditOrderId, setAuditOrderId] = useState("");
-  const [tab, setTab] = useState(0),
-    [search, setSearch] = useState(""),
-    [method, setMethod] = useState(""),
-    [business, setBusiness] = useState(""),
-    [timing, setTiming] = useState(""),
-    [cursors, setCursors] = useState<string[]>([""]);
+  const [tab, setTab] = useState<Tab>("Order register");
+  const [group, setGroup] = useState("");
+  const [search, setSearch] = useState("");
+  const [method, setMethod] = useState("");
+  const [business, setBusiness] = useState("");
+  const [timing, setTiming] = useState("");
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const [selected, setSelected] = useState<Order | null>(null);
   const cursor = cursors.at(-1) || "";
   const filters = {
     q: search,
@@ -354,294 +62,323 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
     customer_type: business,
     payment_timing: timing,
   };
-  const orders = useApi<[Page<Order>]>([
-    `/admin/order-register?${query(period, { ...filters, status_group: orderGroups[tab], cursor, limit: "7" })}`,
-  ]);
-  const summary = useApi<
-    [
-      {
-        total_count: number;
-        counts_by_group: Record<string, number>;
-        delivered_count: number;
-        in_progress_count: number;
-        cancelled_count: number;
-        cancellation_rate_percent: number | null;
-      },
-    ]
-  >([`/admin/order-register/summary?${query(period, filters)}`]);
   const reset = () => setCursors([""]);
-  const rows = orders.data?.[0],
-    counts = summary.data?.[0];
-  function openOrder(order: Order) {
-    actions.inspect(order.order_number, `/admin/orders/${order.id}`);
-  }
+
+  const orders = useApi<[Page<Order>]>([
+    `/admin/order-register?${query(period, { ...filters, status_group: group, cursor, limit: "12" })}`,
+  ]);
+  const summary = useApi<[Summary]>([
+    `/admin/order-register/summary?${query(period, filters)}`,
+  ]);
+  const counts = summary.data?.[0];
+  const rows = orders.data?.[0];
+  // Keep the side panel on a row from the current page; otherwise show the first one.
+  const current =
+    rows?.items.find((o) => o.id === selected?.id) ?? rows?.items[0] ?? null;
+
   return (
-    <>
-      <div className="section-subnav mb-4">
-        <Tabs
-          items={["Order register", "Live active trips", "Admin actions audit"]}
-          value={view}
-          onChange={setView}
-        />
+    <div className="orders">
+      <div className="orders-tabs">
+        <div role="tablist" aria-label="Orders views">
+          {tabs.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              className={tab === t ? "active" : ""}
+              onClick={() => setTab(t)}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="dash-button orders-export"
+          onClick={() =>
+            attempt(actions, async () => {
+              const count = await exportData("order_register", period, {
+                ...filters,
+                status_group: group,
+              });
+              actions.notify(`${number(count)} matching orders exported.`);
+            })
+          }
+        >
+          <Download size={14} aria-hidden="true" /> Export matching orders
+        </button>
       </div>
 
-      {view === 1 && <ActiveTripsPanel actions={actions} />}
-      {view === 2 && (
-        <AdminActionsPanel actions={actions} initialOrderId={auditOrderId} />
-      )}
-
-      {view === 0 && (
+      {tab === "Order register" && (
         <>
-          {counts && (
-            <Stats
-              items={[
-                {
-                  label: "Total bookings",
-                  value: number(counts.total_count),
-                  note: dateLabel(period),
-                },
-                {
-                  label: "Delivered",
-                  value: number(counts.delivered_count),
-                  note: "Selected booking cohort",
-                },
-                {
-                  label: "In progress",
-                  value: number(counts.in_progress_count),
-                  note: "Unassigned + confirmed + active",
-                },
-                {
-                  label: "Cancelled",
-                  value: number(counts.cancelled_count),
-                  note:
-                    counts.cancellation_rate_percent == null
-                      ? "No bookings"
-                      : `${counts.cancellation_rate_percent}% of selected bookings`,
-                },
-              ]}
-            />
-          )}
-          <Tabs
-            items={orderGroups.map(
-              (g, i) =>
-                `${i ? label(g) : "All orders"}${counts ? " · " + number(i ? counts.counts_by_group[g] : counts.total_count) : ""}`,
-            )}
-            value={tab}
-            onChange={(i) => {
-              setTab(i);
-              reset();
-            }}
-          />
-          <Panel
-            title="Order register"
-            sub="Raw backend statuses, contact details and payment timing"
-            action={
-              <Button
-                onClick={() =>
-                  attempt(actions, async () => {
-                    const count = await exportData("order_register", period, {
-                      ...filters,
-                      status_group: orderGroups[tab],
-                    });
-                    actions.notify(
-                      `${number(count)} matching orders exported.`,
-                    );
-                  })
+          <div className="orders-cards">
+            {groups.map((g) => (
+              <button
+                key={g.name}
+                type="button"
+                className={
+                  "dash-kpi orders-card" + (group === g.group ? " active" : "")
                 }
-              >
-                Export matching orders
-              </Button>
-            }
-          >
-            <div className="filters">
-              <Input
-                aria-label="Search orders"
-                placeholder="Search order number, customer or phone"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
+                aria-pressed={group === g.group}
+                onClick={() => {
+                  setGroup(g.group);
                   reset();
+                }}
+              >
+                <span className="dash-kpi-label">{g.name}</span>
+                <strong>
+                  {counts
+                    ? number(
+                        g.group
+                          ? counts.counts_by_group[g.group]
+                          : counts.total_count,
+                      )
+                    : "…"}
+                </strong>
+              </button>
+            ))}
+          </div>
+
+          <div className="orders-body">
+            <section className="dash-card orders-list">
+              <div className="orders-filters">
+                <input
+                  aria-label="Search orders"
+                  placeholder="Search order number, customer or phone"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    reset();
+                  }}
+                />
+                <select
+                  aria-label="Customer type"
+                  value={business}
+                  onChange={(e) => {
+                    setBusiness(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">B2C + B2B</option>
+                  <option value="INDIVIDUAL">B2C · individuals</option>
+                  <option value="BUSINESS">B2B · businesses</option>
+                </select>
+                <select
+                  aria-label="Payment method"
+                  value={method}
+                  onChange={(e) => {
+                    setMethod(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">All payments</option>
+                  {["UPI", "CARD", "CASH", "NETBANKING", "WALLET"].map((m) => (
+                    <option key={m} value={m}>
+                      {label(m)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Payment timing"
+                  value={timing}
+                  onChange={(e) => {
+                    setTiming(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">Any timing</option>
+                  <option value="PRE_DISPATCH">Pay before dispatch</option>
+                  <option value="POST_DELIVERY">Pay after delivery</option>
+                </select>
+              </div>
+
+              {!rows ? (
+                <LoadState error={orders.error} retry={actions.refresh} />
+              ) : rows.items.length === 0 ? (
+                <p className="dash-empty orders-empty">
+                  No orders match these filters.
+                </p>
+              ) : (
+                <>
+                  <div className="orders-table-wrap">
+                    <table className="dash-table orders-table">
+                      <thead>
+                        <tr>
+                          <th>Order</th>
+                          <th>Customer</th>
+                          <th>Type</th>
+                          <th>Vehicle</th>
+                          <th>Fare</th>
+                          <th>Payment</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.items.map((o) => (
+                          <tr
+                            key={o.id}
+                            className={current?.id === o.id ? "selected" : ""}
+                            aria-selected={current?.id === o.id}
+                            tabIndex={0}
+                            onClick={() => setSelected(o)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setSelected(o);
+                              }
+                            }}
+                          >
+                            <td className="orders-number">{o.order_number}</td>
+                            <td>
+                              <strong className="orders-customer">
+                                {o.customer.display_name}
+                              </strong>
+                            </td>
+                            <td>
+                              <span
+                                className={
+                                  "orders-type " +
+                                  (o.customer.customer_type === "BUSINESS"
+                                    ? "b2b"
+                                    : "b2c")
+                                }
+                              >
+                                {o.customer.customer_type === "BUSINESS"
+                                  ? "B2B"
+                                  : "B2C"}
+                              </span>
+                            </td>
+                            <td className="orders-nowrap">
+                              {o.vehicle_type.name}
+                            </td>
+                            <td className="orders-num">
+                              {rupees(
+                                o.fare.final_amount ?? o.fare.quoted_amount,
+                              )}
+                            </td>
+                            <td>
+                              {!o.payment.method || o.payment.method === "NONE"
+                                ? "—"
+                                : label(o.payment.method)}
+                              <small>{label(o.payment.status)}</small>
+                            </td>
+                            <td>
+                              <StatusPill group={o.status_group} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pager
+                    count={rows.total_count}
+                    cursor={cursor}
+                    next={rows.next_cursor}
+                    onNext={(next) => setCursors([...cursors, next])}
+                    onPrevious={() => setCursors(cursors.slice(0, -1))}
+                  />
+                </>
+              )}
+            </section>
+
+            {current && (
+              <OrderDetailPanel
+                key={current.id}
+                order={current}
+                actions={actions}
+                onAudit={() => {
+                  setSelected(current);
+                  setTab("Admin actions");
                 }}
               />
-              <select
-                aria-label="Payment method"
-                value={method}
-                onChange={(e) => {
-                  setMethod(e.target.value);
-                  reset();
-                }}
-              >
-                <option value="">All payment methods</option>
-                {["UPI", "CARD", "CASH", "NETBANKING", "WALLET"].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-              <select
-                aria-label="Payment timing"
-                value={timing}
-                onChange={(e) => {
-                  setTiming(e.target.value);
-                  reset();
-                }}
-              >
-                <option value="">All payment timings</option>
-                <option value="PRE_DISPATCH">Before dispatch</option>
-                <option value="POST_DELIVERY">Pay on delivery</option>
-              </select>
-              <select
-                aria-label="Business type"
-                value={business}
-                onChange={(e) => {
-                  setBusiness(e.target.value);
-                  reset();
-                }}
-              >
-                <option value="">B2C + B2B</option>
-                <option value="INDIVIDUAL">B2C · Individual</option>
-                <option value="BUSINESS">B2B · Business</option>
-              </select>
-              <Button
-                onClick={() => {
-                  setSearch("");
-                  setMethod("");
-                  setBusiness("");
-                  setTiming("");
-                  setTab(0);
-                  reset();
-                }}
-              >
-                Reset filters
-              </Button>
-            </div>
-            {rows ? (
-              <>
-                <Table
-                  heads={[
-                    "Order ID",
-                    "Customer / route",
-                    "Total fare",
-                    "Ride status",
-                    "Payment",
-                    "Date",
-                    "Actions",
-                  ]}
-                  rows={rows.items.map((r) => {
-                    const isTerminal = [
-                      "DELIVERED",
-                      "CANCELLED",
-                      "FAILED",
-                    ].includes(r.status_group);
-                    const isUnassigned = r.status_group === "UNASSIGNED";
-                    const isAssignedOrActive = ["CONFIRMED", "ACTIVE"].includes(
-                      r.status_group,
-                    );
-
-                    return [
-                      <Cell
-                        key="i"
-                        title={r.order_number}
-                        sub={r.vehicle_type.name}
-                      />,
-                      <Cell
-                        key="c"
-                        title={
-                          <>
-                            {r.customer.display_name}
-                            <small>
-                              {phoneOf(r.customer)} ·{" "}
-                              {r.customer.customer_type === "BUSINESS"
-                                ? "B2B"
-                                : "B2C"}
-                            </small>
-                          </>
-                        }
-                        sub={`${r.route.pickup_label} → ${r.route.drop_label}`}
-                      />,
-                      rupees(r.fare.final_amount ?? r.fare.quoted_amount),
-                      <Cell
-                        key="s"
-                        title={
-                          <Badge
-                            orange={["ACTIVE", "UNASSIGNED"].includes(
-                              r.status_group,
-                            )}
-                          >
-                            {label(r.status_group)}
-                          </Badge>
-                        }
-                        sub={label(r.status)}
-                      />,
-                      <Cell
-                        key="p"
-                        title={`${r.payment.gateway_status === "REFUNDED" ? "Refunded" : r.payment.gateway_status === "CANCELLED" ? "Not collected" : label(r.payment.status)} · ${!r.payment.method || r.payment.method === "NONE" ? "No method yet" : r.payment.method}`}
-                        sub={
-                          r.payment.timing === "POST_DELIVERY"
-                            ? "Pay on delivery"
-                            : "Before dispatch"
-                        }
-                      />,
-                      dateTime(r.created_at),
-                      <div className="row-actions" key="actions">
-                        <TextButton onClick={() => openOrder(r)}>
-                          View{" "}
-                          <ArrowUpRight
-                            size={14}
-                            strokeWidth={1.8}
-                            aria-hidden="true"
-                          />
-                        </TextButton>
-                        <TextButton
-                          onClick={() => {
-                            setAuditOrderId(r.id);
-                            setView(2);
-                          }}
-                        >
-                          Audit
-                        </TextButton>
-                        {!isTerminal && (
-                          <TextButton
-                            onClick={() => cancelOrderDialog(actions, r)}
-                          >
-                            Cancel
-                          </TextButton>
-                        )}
-                        {isUnassigned && (
-                          <TextButton
-                            onClick={() => assignDriverDialog(actions, r)}
-                          >
-                            Assign
-                          </TextButton>
-                        )}
-                        {isAssignedOrActive && (
-                          <TextButton
-                            onClick={() => reassignDriverDialog(actions, r)}
-                          >
-                            Reassign
-                          </TextButton>
-                        )}
-                      </div>,
-                    ];
-                  })}
-                />
-                <Pager
-                  count={rows.total_count}
-                  cursor={cursor}
-                  next={rows.next_cursor}
-                  onNext={(next) => setCursors([...cursors, next])}
-                  onPrevious={() => setCursors(cursors.slice(0, -1))}
-                />
-              </>
-            ) : (
-              <LoadState error={orders.error} retry={actions.refresh} />
             )}
-          </Panel>
-          <p className="muted">
-            POD means pay-on-delivery timing. CASH, UPI, CARD, NETBANKING and
-            WALLET are payment methods. Active trips and manual assignment
-            controls allow direct operations dispatch.
-          </p>
+          </div>
         </>
       )}
-    </>
+
+      {tab === "Admin actions" && (
+        <AdminActions actions={actions} order={current} />
+      )}
+    </div>
+  );
+}
+
+/** Every ops action on orders, newest first; scoped to one order when one is selected. */
+function AdminActions({
+  actions,
+  order,
+}: {
+  actions: Actions;
+  order: Order | null;
+}) {
+  const [scope, setScope] = useState<"order" | "all">(order ? "order" : "all");
+  const params = new URLSearchParams({ entity_type: "order", limit: "50" });
+  if (scope === "order" && order) params.set("entity_id", order.id);
+  const state = useApi<[Page<AdminAction>]>([
+    `/admin/admin-actions/feed?${params}`,
+  ]);
+  return (
+    <DashCard
+      title={
+        scope === "order" && order
+          ? `Admin actions · ${order.order_number}`
+          : "Admin actions on orders"
+      }
+      sub="Who changed what, and why."
+      action={
+        order ? (
+          <div className="dash-segmented">
+            <button
+              type="button"
+              className={scope === "order" ? "active" : ""}
+              onClick={() => setScope("order")}
+            >
+              This order
+            </button>
+            <button
+              type="button"
+              className={scope === "all" ? "active" : ""}
+              onClick={() => setScope("all")}
+            >
+              All orders
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
+      {!state.data ? (
+        <LoadState error={state.error} retry={actions.refresh} />
+      ) : state.data[0].items.length === 0 ? (
+        <p className="dash-empty">No admin actions recorded.</p>
+      ) : (
+        <table className="dash-table">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Action</th>
+              <th>Reason</th>
+              <th>By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {state.data[0].items.map((a) => (
+              <tr key={a.id}>
+                <td className="orders-date">{dateTime(a.created_at)}</td>
+                <td>{label(a.action_type)}</td>
+                <td>{a.reason || "—"}</td>
+                <td>
+                  <small>
+                    {a.admin_user_id
+                      ? `Staff ${a.admin_user_id.slice(0, 8)}`
+                      : "System"}
+                  </small>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </DashCard>
   );
 }

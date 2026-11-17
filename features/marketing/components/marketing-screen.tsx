@@ -1,6 +1,6 @@
 "use client";
-import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
+import { Plus } from "lucide-react";
 import {
   api,
   label,
@@ -9,417 +9,562 @@ import {
   query,
   rupees,
   useApi,
+  type Actions,
   type Aggregate,
   type Page,
   type Row,
 } from "@/lib/cms/client";
-import { type ScreenProps, attempt } from "@/components/cms/screen-utils";
-import {
-  Badge,
-  Button,
-  Cell,
-  LoadState,
-  Panel,
-  Stats,
-  Table,
-  Tabs,
-  TextButton,
-} from "@/components/cms/ui";
+import { LoadState } from "@/components/cms/ui";
+import { DashCard, KpiRow } from "@/components/cms/ops-ui";
+import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
+import { campaignDialog, uploadCreativeAsset } from "./marketing-dialogs";
 
-export function couponDialog(actions: ScreenProps["actions"]) {
+type Coupon = {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discount_type: "PERCENT" | "FLAT";
+  discount_value: string;
+  max_discount: string | null;
+  min_fare: string | null;
+  valid_until: string | null;
+  is_active: boolean;
+};
+type Usage = {
+  id: string;
+  applied_count: number;
+  reversed_count: number;
+  discount_amount: string | null;
+};
+type Summary = Aggregate<{
+  live_campaigns: number;
+  impressions: number;
+  coupon_redemptions: number;
+}>;
+
+const tabs = ["Coupons", "Campaigns", "Creative library"] as const;
+type Tab = (typeof tabs)[number];
+
+export function MarketingScreen({ period, actions }: ScreenProps) {
+  const [tab, setTab] = useState<Tab>("Coupons");
+  const summary = useApi<[Summary]>([
+    `/admin/marketing/summary?${query(period)}`,
+  ]);
+  const s = summary.data?.[0].data;
+
+  return (
+    <div className="orders">
+      <KpiRow
+        items={[
+          {
+            label: "Coupon redemptions",
+            value: s ? number(s.coupon_redemptions) : "…",
+            note: "Discounts applied in the period",
+          },
+          {
+            label: "Live campaigns",
+            value: s ? number(s.live_campaigns) : "…",
+            note: "Banners showing in the apps now",
+          },
+          {
+            label: "Impressions",
+            value: s ? number(s.impressions) : "…",
+            note: "Campaign views in the period",
+          },
+        ]}
+      />
+      <div className="orders-tabs">
+        <div role="tablist" aria-label="Marketing views">
+          {tabs.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              className={tab === t ? "active" : ""}
+              onClick={() => setTab(t)}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === "Coupons" && <Coupons actions={actions} />}
+      {tab === "Campaigns" && (
+        <Campaigns actions={actions} asOf={summary.data?.[0].as_of} />
+      )}
+      {tab === "Creative library" && <Creatives actions={actions} />}
+    </div>
+  );
+}
+
+function couponBenefit(c: Coupon) {
+  return c.discount_type === "PERCENT"
+    ? `${Number(c.discount_value)}% off${c.max_discount ? ` up to ${rupees(c.max_discount)}` : ""}`
+    : `${rupees(c.discount_value)} off`;
+}
+
+function toggleCoupon(actions: Actions, c: Coupon) {
+  const enabling = !c.is_active;
   actions.dialog({
-    title: "Create Discount Coupon",
+    title: `${enabling ? "Enable" : "Disable"} ${c.code}`,
     body: (
       <p className="muted">
-        Define a customer coupon discount code for booking fare calculation.
+        {enabling
+          ? "Customers can apply this code again on new bookings."
+          : "Customers can no longer apply this code. Bookings that already used it keep their discount."}
       </p>
     ),
     fields: [
       {
-        name: "code",
-        label: "Coupon code (e.g. SAVE20, DIWALI50)",
+        name: "reason",
+        label: "Reason (at least 3 characters)",
         required: true,
       },
-      { name: "title", label: "Coupon title", required: true },
-      {
-        name: "description",
-        label: "Description (e.g. 20% off up to ₹100)",
-        required: true,
-      },
-      {
-        name: "discount_type",
-        label: "Discount type",
-        required: true,
-        options: [
-          { value: "PERCENT", label: "Percentage off (%)" },
-          { value: "FLAT", label: "Flat discount (₹)" },
-        ],
-      },
-      {
-        name: "discount_value",
-        label: "Discount value",
-        type: "number",
-        required: true,
-      },
-      { name: "min_fare", label: "Minimum fare (₹, optional)", type: "number" },
-      {
-        name: "max_discount",
-        label: "Maximum discount (₹, optional for %)",
-        type: "number",
-      },
-      { name: "valid_from", label: "Valid from (date)", type: "date" },
-      { name: "valid_until", label: "Valid until (date)", type: "date" },
     ],
-    submitLabel: "Create coupon",
+    submitLabel: enabling ? "Enable" : "Disable",
     submit: async (form) => {
-      const code = String(form.get("code") || "")
-        .trim()
-        .toUpperCase();
-      const title = String(form.get("title") || "").trim();
-      const description = String(form.get("description") || "").trim();
-      const discountType = String(form.get("discount_type") || "PERCENT");
-      const discountValue = Number(form.get("discount_value"));
-      const minFare = form.get("min_fare")
-        ? Number(form.get("min_fare"))
-        : undefined;
-      const maxDiscount = form.get("max_discount")
-        ? Number(form.get("max_discount"))
-        : undefined;
-      const validFrom = form.get("valid_from")
-        ? `${form.get("valid_from")}T00:00:00+05:30`
-        : undefined;
-      const validUntil = form.get("valid_until")
-        ? `${form.get("valid_until")}T23:59:59+05:30`
-        : undefined;
-
-      if (!code || code.length < 3)
-        throw new Error("Coupon code must be at least 3 characters.");
-      if (isNaN(discountValue) || discountValue <= 0)
-        throw new Error("Enter a positive discount value.");
-
-      await post("/admin/coupons", {
-        code,
-        title,
-        description,
-        discount_type: discountType,
-        discount_value: discountValue,
-        min_fare: minFare,
-        max_discount: maxDiscount,
-        valid_from: validFrom,
-        valid_until: validUntil,
+      const reason = String(form.get("reason") || "").trim();
+      if (reason.length < 3)
+        throw new Error("Enter a reason of at least 3 characters.");
+      await api(`/admin/coupons/${c.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: enabling, reason }),
       });
       actions.refresh();
-      actions.notify(`Coupon ${code} created.`);
+      actions.notify(`${c.code} ${enabling ? "enabled" : "disabled"}.`);
     },
   });
 }
 
-export function uploadCreativeAsset(actions: ScreenProps["actions"]) {
-  const fileInput = document.createElement("input");
-  fileInput.type = "file";
-  fileInput.accept = "image/png,image/jpeg,image/webp";
-  fileInput.onchange = async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      actions.notify("Choose an image file up to 5 MB.");
-      return;
-    }
-    const form = new FormData();
-    form.set("file", file);
-    form.set("name", file.name.replace(/\.[^/.]+$/, ""));
-    try {
-      await api("/admin/creative-assets", {
-        method: "POST",
-        body: form,
-      });
-      actions.refresh();
-      actions.notify("Creative asset uploaded.");
-    } catch (err) {
-      actions.notify(
-        err instanceof Error ? err.message : "Failed to upload asset.",
-      );
-    }
-  };
-  fileInput.click();
-}
-
-export function campaignDialog(actions: ScreenProps["actions"]) {
-  actions.dialog({
-    title: "Create campaign",
-    fields: [
-      { name: "title", label: "Campaign name", required: true },
-      {
-        name: "audience",
-        label: "Audience",
-        options: [
-          { value: "CUSTOMER", label: "Customers" },
-          { value: "DRIVER", label: "Riders" },
-        ],
-      },
-      {
-        name: "format",
-        label: "Format",
-        options: ["HOME_BANNER", "TESTIMONIAL", "POPUP", "INCENTIVE"].map(
-          (value) => ({ value, label: label(value) }),
-        ),
-      },
-      { name: "description", label: "Description", required: true },
-      { name: "start_at", label: "Start date", type: "date", required: true },
-      {
-        name: "end_at",
-        label: "End date (exclusive)",
-        type: "date",
-        required: true,
-      },
-    ],
-    submitLabel: "Create draft",
-    submit: async (form) => {
-      await post("/admin/campaigns", {
-        title: form.get("title"),
-        audience: form.get("audience"),
-        format: form.get("format"),
-        description: form.get("description"),
-        start_at: `${form.get("start_at")}T00:00:00+05:30`,
-        end_at: `${form.get("end_at")}T00:00:00+05:30`,
-      });
-      actions.refresh();
-      actions.notify("Campaign draft created. Publish it when ready.");
-    },
-  });
-}
-export function MarketingScreen({ period, actions }: ScreenProps) {
-  const [tab, setTab] = useState(0);
-  const state = useApi<
-    [
-      Aggregate<{
-        live_campaigns: number;
-        impressions: number;
-        coupon_redemptions: number;
-      }>,
-      Page<Row>,
-      Row[],
-      Page<Row>,
-    ]
-  >([
-    `/admin/marketing/summary?${query(period)}`,
-    "/admin/campaigns?limit=50",
+function Coupons({ actions }: { actions: Actions }) {
+  const state = useApi<[Coupon[], Page<Usage>]>([
     "/admin/coupons",
-    "/admin/creative-assets",
+    "/admin/coupons/usage?limit=200",
   ]);
+  // Read the clock once per mount; render stays pure.
+  const [now] = useState(() => Date.now());
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
-  const [response, campaigns, coupons, assets] = state.data;
-  const s = response.data;
+  const [coupons, usage] = state.data;
+  const used = new Map(usage.items.map((u) => [u.id, u]));
+
   return (
-    <>
-      <Stats
-        items={[
-          {
-            label: "Live campaigns",
-            value: number(s.live_campaigns),
-            note: "Current campaign states",
-          },
-          {
-            label: "Impressions",
-            value: number(s.impressions),
-            note: "Campaign views",
-          },
-          {
-            label: "Coupon redemptions",
-            value: number(s.coupon_redemptions),
-            note: "Applied discounts",
-          },
-        ]}
-      />
-      <Tabs
-        items={["Campaigns", "Customer coupons", "Creative library"]}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === 0 && (
-        <>
-          <Panel
-            title="Campaign schedule"
-            sub={`${campaigns.total_count} campaigns`}
-            action={
-              <Button primary onClick={() => campaignDialog(actions)}>
-                Create campaign
-              </Button>
-            }
-          >
-            <Table
-              heads={[
-                "Campaign",
-                "Format",
-                "Audience",
-                "Schedule",
-                "Performance",
-                "Status / action",
-              ]}
-              rows={campaigns.items.map((r) => [
-                <Cell
-                  key="c"
-                  title={String(r.title)}
-                  sub={String(r.description)}
-                />,
-                label(r.format),
-                r.audience === "DRIVER" ? "Riders" : "Customers",
-                r.start_at && r.end_at
-                  ? `${String(r.start_at).slice(0, 10)} → ${String(r.end_at).slice(0, 10)}`
-                  : "Not scheduled",
-                `${number(r.impressions)} views`,
-                <div className="row-actions" key="a">
-                  <Badge orange={r.status === "LIVE"}>
-                    {r.status === "LIVE" &&
-                    r.start_at &&
-                    Date.parse(String(r.start_at)) > Date.parse(response.as_of)
-                      ? "Scheduled"
-                      : r.status === "LIVE" &&
-                          r.end_at &&
-                          Date.parse(String(r.end_at)) <=
-                            Date.parse(response.as_of)
-                        ? "Ended"
-                        : label(r.status)}
-                  </Badge>
-                  <TextButton
-                    onClick={() =>
-                      attempt(actions, async () => {
-                        await post(
-                          `/admin/campaigns/${r.id}/${r.status === "LIVE" ? "pause" : "publish"}`,
-                          { reason: "CMS campaign state update" },
-                        );
-                        actions.refresh();
-                        actions.notify(
-                          r.status === "LIVE"
-                            ? "Campaign paused."
-                            : "Campaign published.",
-                        );
-                      })
-                    }
-                  >
-                    {r.status === "LIVE" ? "Pause" : "Publish"}
-                  </TextButton>
-                </div>,
-              ])}
+    <div className="pricing-body">
+      <DashCard
+        title="Coupons"
+        sub="Fare discounts customers apply at booking."
+      >
+        {coupons.length === 0 ? (
+          <p className="dash-empty orders-empty">No coupons yet.</p>
+        ) : (
+          <div className="orders-table-wrap">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Discount</th>
+                  <th>Min fare</th>
+                  <th>Valid till</th>
+                  <th>Used</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {coupons.map((c) => {
+                  const u = used.get(c.id);
+                  const expired =
+                    c.valid_until != null &&
+                    new Date(c.valid_until).getTime() < now;
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <code className="customers-code marketing-code">
+                          {c.code}
+                        </code>
+                        <small>{c.title}</small>
+                      </td>
+                      <td>{couponBenefit(c)}</td>
+                      <td className="orders-num">
+                        {c.min_fare ? rupees(c.min_fare) : "—"}
+                      </td>
+                      <td className="orders-date">
+                        {c.valid_until
+                          ? new Date(c.valid_until).toLocaleDateString(
+                              "en-IN",
+                              {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                              },
+                            )
+                          : "No end"}
+                      </td>
+                      <td className="orders-num">
+                        {u ? number(u.applied_count) : "—"}
+                        {u?.discount_amount != null && (
+                          <small>{rupees(u.discount_amount)} given</small>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " +
+                            (expired ? "" : c.is_active ? "good" : "")
+                          }
+                        >
+                          {expired
+                            ? "Expired"
+                            : c.is_active
+                              ? "Enabled"
+                              : "Disabled"}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="dash-button"
+                          onClick={() => toggleCoupon(actions, c)}
+                        >
+                          {c.is_active ? "Disable" : "Enable"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </DashCard>
+      <CreateCoupon actions={actions} />
+    </div>
+  );
+}
+
+function CreateCoupon({ actions }: { actions: Actions }) {
+  const [code, setCode] = useState("");
+  const [title, setTitle] = useState("");
+  const [type, setType] = useState<"PERCENT" | "FLAT">("PERCENT");
+  const [value, setValue] = useState("");
+  const [cap, setCap] = useState("");
+  const [minFare, setMinFare] = useState("");
+  const [until, setUntil] = useState("");
+  const [perCustomer, setPerCustomer] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const v = Number(value);
+  const problem = !/^[A-Za-z0-9_-]{3,32}$/.test(code)
+    ? "Code: 3–32 letters, numbers, - or _."
+    : !title.trim()
+      ? "Add a short title customers will see."
+      : !(v > 0) || (type === "PERCENT" && v > 100)
+        ? type === "PERCENT"
+          ? "Percent must be between 1 and 100."
+          : "Enter an amount above zero."
+        : until && until < today
+          ? "Valid till must be in the future."
+          : "";
+
+  return (
+    <DashCard
+      title="Create coupon"
+      sub="Starts enabled. Every change is audited."
+    >
+      <form
+        className="zones-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (problem) return;
+          setBusy(true);
+          setError("");
+          try {
+            await post("/admin/coupons", {
+              code: code.trim().toUpperCase(),
+              title: title.trim(),
+              description: title.trim(),
+              discount_type: type,
+              discount_value: v.toFixed(2),
+              ...(type === "PERCENT" && Number(cap) > 0
+                ? { max_discount: Number(cap).toFixed(2) }
+                : {}),
+              ...(Number(minFare) > 0
+                ? { min_fare: Number(minFare).toFixed(2) }
+                : {}),
+              ...(until
+                ? { valid_until: new Date(`${until}T23:59:59`).toISOString() }
+                : {}),
+              ...(Number(perCustomer) >= 1
+                ? { max_uses_per_customer: Math.floor(Number(perCustomer)) }
+                : {}),
+            });
+            setCode("");
+            setTitle("");
+            setValue("");
+            setCap("");
+            setMinFare("");
+            setUntil("");
+            actions.refresh();
+            actions.notify("Coupon created.");
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not create.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          <span>Code</span>
+          <input
+            value={code}
+            maxLength={32}
+            placeholder="DIWALI50"
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+          />
+        </label>
+        <label>
+          <span>Title</span>
+          <input
+            value={title}
+            maxLength={120}
+            placeholder="50% off your first delivery"
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <div
+          className="dash-segmented"
+          role="radiogroup"
+          aria-label="Discount type"
+        >
+          {(["PERCENT", "FLAT"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={type === t}
+              className={type === t ? "active" : ""}
+              onClick={() => setType(t)}
+            >
+              {t === "PERCENT" ? "% off" : "Flat ₹ off"}
+            </button>
+          ))}
+        </div>
+        <div className="zones-form-row">
+          <label>
+            <span>{type === "PERCENT" ? "Percent" : "Amount (₹)"}</span>
+            <input
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
             />
-          </Panel>
-        </>
-      )}
-      {tab === 1 && (
-        <Panel
-          title="Customer coupons"
-          sub="FLAT and PERCENT fare discounts · cashback is a separate wallet feature"
-          action={
-            <Button primary onClick={() => couponDialog(actions)}>
-              Create coupon
-            </Button>
-          }
-        >
-          <Table
-            heads={[
-              "Coupon / benefit",
-              "Minimum fare",
-              "Usage",
-              "Status / action",
-            ]}
-            rows={coupons.map((r) => [
-              <Cell
-                key="c"
-                title={`${r.code} · ${r.discount_type === "PERCENT" ? String(r.discount_value) + "% off" : rupees(r.discount_value) + " off"}`}
-                sub={String(r.description)}
-              />,
-              rupees(r.min_fare),
-              number(r.usage_count),
-              <div className="row-actions" key="a">
-                <Badge orange={Boolean(r.is_active)}>
-                  {r.is_active ? "Enabled" : "Disabled"}
-                </Badge>
-                <TextButton
-                  onClick={() =>
-                    actions.inspect(
-                      String(r.code || "Coupon"),
-                      `/admin/coupons/${r.id}`,
-                    )
-                  }
-                >
-                  View{" "}
-                  <ArrowUpRight
-                    size={14}
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                </TextButton>
-                <TextButton
-                  onClick={() =>
-                    attempt(actions, async () => {
-                      await api(`/admin/coupons/${r.id}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({
-                          is_active: !r.is_active,
-                          reason: "CMS coupon availability update",
-                        }),
-                      });
-                      actions.refresh();
-                      actions.notify("Coupon availability updated.");
-                    })
-                  }
-                >
-                  {r.is_active ? "Disable" : "Enable"}
-                </TextButton>
-              </div>,
-            ])}
+          </label>
+          {type === "PERCENT" ? (
+            <label>
+              <span>Up to (₹)</span>
+              <input
+                inputMode="decimal"
+                placeholder="No cap"
+                value={cap}
+                onChange={(e) => setCap(e.target.value)}
+              />
+            </label>
+          ) : (
+            <span />
+          )}
+        </div>
+        <div className="zones-form-row">
+          <label>
+            <span>Min fare (₹)</span>
+            <input
+              inputMode="decimal"
+              placeholder="None"
+              value={minFare}
+              onChange={(e) => setMinFare(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Uses per customer</span>
+            <input
+              inputMode="numeric"
+              placeholder="Unlimited"
+              value={perCustomer}
+              onChange={(e) => setPerCustomer(e.target.value)}
+            />
+          </label>
+        </div>
+        <label>
+          <span>Valid till</span>
+          <input
+            type="date"
+            value={until}
+            onChange={(e) => setUntil(e.target.value)}
           />
-        </Panel>
-      )}
-      {tab === 2 && (
-        <Panel
-          title="Creative library"
-          sub="Only assets with a usable URL can be previewed"
-          action={
-            <Button primary onClick={() => uploadCreativeAsset(actions)}>
-              Upload asset
-            </Button>
-          }
+        </label>
+        {(code || title || value) && problem && (
+          <p className="drivers-hint zones-invalid" role="alert">
+            {problem}
+          </p>
+        )}
+        {error && (
+          <p className="order-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button
+          type="submit"
+          className="button primary"
+          disabled={busy || Boolean(problem)}
         >
-          <Table
-            heads={["Asset", "Type", "Preview", "Actions"]}
-            rows={assets.items.map((r) => [
-              String(r.name),
-              String(r.content_type),
-              r.url ? (
-                <a
-                  href={String(r.url)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-button"
-                >
-                  Open asset{" "}
-                  <ArrowUpRight
-                    size={14}
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                </a>
+          {busy ? "Creating…" : "Create coupon"}
+        </button>
+      </form>
+    </DashCard>
+  );
+}
+
+function Campaigns({ actions, asOf }: { actions: Actions; asOf?: string }) {
+  const state = useApi<[Page<Row>]>(["/admin/campaigns?limit=50"]);
+  const [mountedAt] = useState(() => Date.now());
+  if (!state.data)
+    return <LoadState error={state.error} retry={actions.refresh} />;
+  const rows = state.data[0];
+  const now = asOf ? Date.parse(asOf) : mountedAt;
+  return (
+    <DashCard
+      title="Campaigns"
+      sub={`${rows.total_count} banners and promotions shown in the apps.`}
+      action={
+        <button
+          type="button"
+          className="button primary drivers-small button-icon"
+          onClick={() => campaignDialog(actions)}
+        >
+          <Plus size={13} aria-hidden="true" /> Create campaign
+        </button>
+      }
+    >
+      {rows.items.length === 0 ? (
+        <p className="dash-empty orders-empty">No campaigns yet.</p>
+      ) : (
+        <div className="orders-table-wrap">
+          <table className="dash-table">
+            <thead>
+              <tr>
+                <th>Campaign</th>
+                <th>Format</th>
+                <th>Audience</th>
+                <th>Schedule</th>
+                <th>Views</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.items.map((r) => {
+                const live = r.status === "LIVE";
+                const status =
+                  live && r.start_at && Date.parse(String(r.start_at)) > now
+                    ? "Scheduled"
+                    : live && r.end_at && Date.parse(String(r.end_at)) <= now
+                      ? "Ended"
+                      : label(r.status);
+                return (
+                  <tr key={String(r.id)}>
+                    <td>
+                      <strong>{String(r.title)}</strong>
+                      <small>{String(r.description ?? "")}</small>
+                    </td>
+                    <td>{label(r.format)}</td>
+                    <td>{r.audience === "DRIVER" ? "Drivers" : "Customers"}</td>
+                    <td className="orders-date">
+                      {r.start_at && r.end_at
+                        ? `${String(r.start_at).slice(0, 10)} → ${String(r.end_at).slice(0, 10)}`
+                        : "Not scheduled"}
+                    </td>
+                    <td className="orders-num">{number(r.impressions)}</td>
+                    <td>
+                      <span
+                        className={
+                          "order-pill " + (status === "Live" ? "good" : "")
+                        }
+                      >
+                        {status}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="dash-button"
+                        onClick={() =>
+                          attempt(actions, async () => {
+                            await post(
+                              `/admin/campaigns/${r.id}/${live ? "pause" : "publish"}`,
+                              {
+                                reason: `${live ? "Paused" : "Published"} from Marketing`,
+                              },
+                            );
+                            actions.refresh();
+                            actions.notify(
+                              live ? "Campaign paused." : "Campaign published.",
+                            );
+                          })
+                        }
+                      >
+                        {live ? "Pause" : "Publish"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </DashCard>
+  );
+}
+
+function Creatives({ actions }: { actions: Actions }) {
+  const state = useApi<[Page<Row>]>(["/admin/creative-assets"]);
+  if (!state.data)
+    return <LoadState error={state.error} retry={actions.refresh} />;
+  const rows = state.data[0].items;
+  return (
+    <DashCard
+      title="Creative library"
+      sub="Images used by campaigns."
+      action={
+        <button
+          type="button"
+          className="button primary drivers-small button-icon"
+          onClick={() => uploadCreativeAsset(actions)}
+        >
+          <Plus size={13} aria-hidden="true" /> Upload asset
+        </button>
+      }
+    >
+      {rows.length === 0 ? (
+        <p className="dash-empty orders-empty">No assets yet.</p>
+      ) : (
+        <ul className="marketing-assets">
+          {rows.map((r) => (
+            <li key={String(r.id)}>
+              {r.url && String(r.content_type).startsWith("image/") ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={String(r.url)} alt={String(r.name)} />
               ) : (
-                "Metadata only · no uploaded image"
-              ),
-              <TextButton
-                key="v"
-                onClick={() =>
-                  actions.inspect(
-                    String(r.name || "Asset"),
-                    `/admin/creative-assets/${r.id}`,
-                  )
-                }
-              >
-                Inspect{" "}
-                <ArrowUpRight size={14} strokeWidth={1.8} aria-hidden="true" />
-              </TextButton>,
-            ])}
-          />
-        </Panel>
+                <span className="marketing-asset-empty">No preview</span>
+              )}
+              <strong>{String(r.name)}</strong>
+              <small>{String(r.content_type)}</small>
+            </li>
+          ))}
+        </ul>
       )}
-    </>
+    </DashCard>
   );
 }

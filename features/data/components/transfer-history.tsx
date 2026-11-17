@@ -1,5 +1,5 @@
 "use client";
-import { ArrowUpRight, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import {
   dateTime,
   download,
@@ -10,14 +10,19 @@ import {
   type Row,
 } from "@/lib/cms/client";
 import { attempt } from "@/components/cms/screen-utils";
-import {
-  Badge,
-  Cell,
-  Pager,
-  Panel,
-  Table,
-  TextButton,
-} from "@/components/cms/ui";
+import { Pager } from "@/components/cms/ui";
+import { DashCard } from "@/components/cms/ops-ui";
+
+const tone: Record<string, string> = {
+  READY: "good",
+  COMPLETED: "good",
+  VALIDATED: "live",
+  UPLOADED: "wait",
+  NEEDS_REVIEW: "wait",
+  FAILED: "bad",
+};
+
+/** Every import and export job, newest first, with download and error links. */
 export function TransferHistory({
   transfers,
   actions,
@@ -29,89 +34,122 @@ export function TransferHistory({
   historyCursors: string[];
   setHistoryCursors: (value: string[]) => void;
 }) {
-  const historyCursor = historyCursors.at(-1) || "";
+  const cursor = historyCursors.at(-1) || "";
   return (
-    <Panel title="Recent transfers" sub="Actual job history from the server">
-      <Table
-        heads={[
-          "File / dataset",
-          "Direction",
-          "Records",
-          "Created",
-          "Status",
-          "Actions",
-        ]}
-        rows={transfers.items.map((r) => [
-          <Cell
-            key="f"
-            title={String(r.original_filename || label(r.dataset))}
-            sub={String(r.id)}
-          />,
-          label(r.direction),
-          r.direction === "IMPORT"
-            ? `${number(r.committed_rows)} committed / ${number(r.total_rows)} staged`
-            : number(r.record_count),
-          dateTime(r.created_at),
-          <Badge
-            key="s"
-            orange={["READY", "NEEDS_REVIEW"].includes(String(r.status))}
-          >
-            {label(r.status)}
-          </Badge>,
-          r.direction === "EXPORT" && r.status === "READY" ? (
-            <TextButton
-              key="a"
-              onClick={() =>
-                attempt(actions, async () => {
-                  await download(`/admin/data/exports/${r.id}/download`);
-                  actions.notify("Export downloaded.");
-                })
-              }
-            >
-              Download{" "}
-              <Download size={14} strokeWidth={1.8} aria-hidden="true" />
-            </TextButton>
-          ) : (
-            <div
-              key="a"
-              style={{
-                display: "inline-flex",
-                gap: "0.5rem",
-                alignItems: "center",
-              }}
-            >
-              <TextButton
-                onClick={() =>
-                  actions.inspect("Import job", `/admin/data/imports/${r.id}`)
-                }
-              >
-                View log{" "}
-                <ArrowUpRight size={14} strokeWidth={1.8} aria-hidden="true" />
-              </TextButton>
-              {Number(r.error_rows || 0) > 0 ? (
-                <TextButton
-                  onClick={() =>
-                    actions.inspect(
-                      "Import errors",
-                      `/admin/data/imports/${r.id}/errors`,
-                    )
-                  }
-                >
-                  Errors
-                </TextButton>
-              ) : null}
-            </div>
-          ),
-        ])}
-        empty="No transfers yet. Import or export a CSV to create a traceable job."
-      />
+    <DashCard
+      title="Transfer history"
+      sub="Every import and export job on the server."
+    >
+      {transfers.items.length === 0 ? (
+        <p className="dash-empty orders-empty">
+          No transfers yet. Import or export a CSV to create one.
+        </p>
+      ) : (
+        <div className="orders-table-wrap">
+          <table className="dash-table">
+            <thead>
+              <tr>
+                <th>File / dataset</th>
+                <th>Direction</th>
+                <th>Records</th>
+                <th>Created</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {transfers.items.map((r) => (
+                <tr key={String(r.id)}>
+                  <td>
+                    <strong>
+                      {String(r.original_filename || label(r.dataset))}
+                    </strong>
+                    <small>{label(r.dataset)}</small>
+                  </td>
+                  <td>
+                    <span
+                      className={
+                        "order-pill " + (r.direction === "IMPORT" ? "live" : "")
+                      }
+                    >
+                      {label(r.direction)}
+                    </span>
+                  </td>
+                  <td className="orders-num">
+                    {r.direction === "IMPORT"
+                      ? `${number(r.committed_rows)} of ${number(r.total_rows)}`
+                      : number(r.record_count)}
+                  </td>
+                  <td className="orders-date">{dateTime(r.created_at)}</td>
+                  <td>
+                    <span
+                      className={"order-pill " + (tone[String(r.status)] ?? "")}
+                    >
+                      {label(r.status)}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="drivers-row-actions">
+                      {r.direction === "EXPORT" && r.status === "READY" ? (
+                        <button
+                          type="button"
+                          className="dash-button live-refresh"
+                          onClick={() =>
+                            attempt(actions, async () => {
+                              await download(
+                                `/admin/data/exports/${r.id}/download`,
+                              );
+                              actions.notify("Export downloaded.");
+                            })
+                          }
+                        >
+                          <Download size={13} aria-hidden="true" /> Download
+                        </button>
+                      ) : r.direction === "IMPORT" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() =>
+                              actions.inspect(
+                                "Import job",
+                                `/admin/data/imports/${r.id}`,
+                              )
+                            }
+                          >
+                            Log
+                          </button>
+                          {Number(r.error_rows || 0) > 0 && (
+                            <button
+                              type="button"
+                              className="dash-button"
+                              onClick={() =>
+                                actions.inspect(
+                                  "Import errors",
+                                  `/admin/data/imports/${r.id}/errors`,
+                                )
+                              }
+                            >
+                              {number(r.error_rows)} errors
+                            </button>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <Pager
         count={transfers.total_count}
-        cursor={historyCursor}
+        cursor={cursor}
         next={transfers.next_cursor}
         onNext={(next) => setHistoryCursors([...historyCursors, next])}
         onPrevious={() => setHistoryCursors(historyCursors.slice(0, -1))}
       />
-    </Panel>
+    </DashCard>
   );
 }

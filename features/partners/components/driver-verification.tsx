@@ -1,5 +1,4 @@
 "use client";
-import { ArrowRight } from "lucide-react";
 
 import { dateTime, label, post, useApi, type Actions } from "@/lib/cms/client";
 import {
@@ -11,7 +10,7 @@ import {
   TextButton,
 } from "@/components/cms/ui";
 
-type Verification = {
+export type Verification = {
   verification_id: string;
   subject: "DRIVER" | "VEHICLE";
   subject_id: string;
@@ -19,14 +18,14 @@ type Verification = {
   status: string;
   requested_at: string;
 };
-type PendingDriver = {
+export type PendingDriver = {
   driver_id: string;
   driver_number: string;
   name: string;
   onboarding_status: string;
   submitted_at: string | null;
 };
-type Document = {
+export type Document = {
   id: string;
   document_type: string;
   identifier_masked: string | null;
@@ -56,7 +55,7 @@ type Vehicle = {
   status: string;
   assignment_status: string;
 };
-type DriverReview = {
+export type DriverReview = {
   driver_number: string;
   onboarding_status: string;
   account_status: string;
@@ -72,7 +71,7 @@ function browserUrl(url: string | null | undefined): string | null {
   return url && /^https?:\/\//i.test(url) ? url : null;
 }
 
-function DocumentImages({ doc }: { doc: Document }) {
+export function DocumentImages({ doc }: { doc: Document }) {
   const links = [
     { name: "Front", url: browserUrl(doc.front_url), uploaded: doc.has_front },
     { name: "Back", url: browserUrl(doc.back_url), uploaded: doc.has_back },
@@ -99,7 +98,7 @@ function DocumentImages({ doc }: { doc: Document }) {
   );
 }
 
-function reviewDecision(
+export function reviewDecision(
   actions: Actions,
   item: Verification,
   decision: "approve" | "reject" | "request-resubmission",
@@ -146,7 +145,7 @@ function reviewDecision(
   });
 }
 
-function onboardingDecision(
+export function onboardingDecision(
   actions: Actions,
   driverId: string,
   driverName: string,
@@ -187,7 +186,7 @@ function onboardingDecision(
   });
 }
 
-function suspendDriverDialog(
+export function suspendDriverDialog(
   actions: Actions,
   driverId: string,
   driverName: string,
@@ -235,7 +234,7 @@ function suspendDriverDialog(
   });
 }
 
-function reinstateDriverDialog(
+export function reinstateDriverDialog(
   actions: Actions,
   driverId: string,
   driverName: string,
@@ -474,97 +473,5 @@ export function DriverReviewPanel({
         </div>
       )}
     </Panel>
-  );
-}
-
-export function VerificationQueues({
-  actions,
-  onReview,
-}: {
-  actions: Actions;
-  onReview: (id: string, name: string) => void;
-}) {
-  const state = useApi<[PendingDriver[], Verification[]]>([
-    "/admin/onboarding/pending",
-    "/admin/verifications/pending",
-  ]);
-  if (!state.data)
-    return <LoadState error={state.error} retry={actions.refresh} />;
-  const [drivers, verifications] = state.data;
-  return (
-    <>
-      <Panel
-        title="Driver applications awaiting review"
-        sub="Submitted applications; select a driver to inspect their compliance status."
-      >
-        <Table
-          heads={["Driver", "Status", "Submitted", "Action"]}
-          rows={drivers.map((driver) => [
-            `${driver.name} · ${driver.driver_number}`,
-            label(driver.onboarding_status),
-            driver.submitted_at ? dateTime(driver.submitted_at) : "—",
-            <TextButton
-              key={driver.driver_id}
-              onClick={() => onReview(driver.driver_id, driver.name)}
-            >
-              Review{" "}
-              <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" />
-            </TextButton>,
-          ])}
-          empty="No submitted applications awaiting review."
-        />
-      </Panel>
-      <Panel
-        title="Manual verification queue"
-        sub="Driver and vehicle checks awaiting a decision. Driver checks can be opened from here."
-      >
-        <Table
-          heads={["Type", "Subject", "Reference", "Requested", "Action"]}
-          rows={verifications.map((item) => [
-            label(item.verification_type),
-            label(item.subject),
-            <span key={item.subject_id} title={item.subject_id}>
-              {item.subject_id.slice(0, 8)}…
-            </span>,
-            dateTime(item.requested_at),
-            item.subject === "DRIVER" ? (
-              <TextButton
-                key={item.verification_id}
-                onClick={() =>
-                  onReview(
-                    item.subject_id,
-                    `Driver ${item.subject_id.slice(0, 8)}`,
-                  )
-                }
-              >
-                Review{" "}
-                <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" />
-              </TextButton>
-            ) : (
-              <div className="row-actions" key={item.verification_id}>
-                <TextButton
-                  onClick={() => reviewDecision(actions, item, "approve")}
-                >
-                  Approve
-                </TextButton>
-                <TextButton
-                  onClick={() => reviewDecision(actions, item, "reject")}
-                >
-                  Reject
-                </TextButton>
-                <TextButton
-                  onClick={() =>
-                    reviewDecision(actions, item, "request-resubmission")
-                  }
-                >
-                  Request resubmission
-                </TextButton>
-              </div>
-            ),
-          ])}
-          empty="No verifications awaiting manual review."
-        />
-      </Panel>
-    </>
   );
 }

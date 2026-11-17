@@ -181,44 +181,6 @@ nav a.active {
 .sidebar nav {
   flex-shrink: 0;
 }
-.sidebar-footer {
-  margin-top: auto;
-  padding-top: 24px;
-}
-.sidebar-footer-label {
-  display: block;
-  padding: 16px 16px 10px;
-  border-top: 1px solid #363730;
-  color: #898a82;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.help {
-  display: flex;
-  gap: 13px;
-  align-items: center;
-  background: none;
-  border: 0;
-  color: #a9aaa0;
-  padding: 0 16px;
-  min-height: 42px;
-  margin-top: 0;
-  border-radius: 9px;
-  font-size: 12px;
-}
-.help:hover {
-  background: #262720;
-  color: #fff;
-}
-.help-icon {
-  border: 1.7px solid currentColor;
-  border-radius: 50%;
-  height: 17px;
-  width: 17px;
-  font-weight: bold;
-}
 .main-shell {
   margin-left: 222px;
 }
@@ -2694,4 +2656,1655 @@ td small {
   .login-main-footer {
     margin-top: 0;
   }
+}
+
+/* ── Ryno Ops v1 shell: grouped sidebar with launch tiers ─────────────────── */
+.sidebar .brand {
+  width: auto;
+  height: auto;
+}
+.sidebar .brand img {
+  width: 92px;
+}
+.sidebar {
+  width: 236px;
+  padding: 20px 14px 16px;
+  background: #121210;
+  color: #b7b6ae;
+}
+.main-shell {
+  margin-left: 236px;
+}
+.brand {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: auto;
+  margin: 0 6px 18px;
+  font-size: inherit;
+  letter-spacing: 0;
+}
+.brand-tag {
+  padding-bottom: 6px;
+  white-space: nowrap;
+  color: #8b8a82;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.sidebar nav {
+  gap: 0;
+}
+.nav-group {
+  display: grid;
+  gap: 2px;
+  margin-top: 14px;
+}
+.nav-group-title {
+  padding: 0 10px 4px;
+  color: #6f6e67;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.sidebar nav a {
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: #c9c8c0;
+  font-size: 13px;
+}
+.workspace .sidebar nav a:hover {
+  background: #1f1f1b;
+  color: #fff;
+}
+.workspace .sidebar nav a.active,
+.workspace .sidebar nav a.active:hover {
+  background: #3a1e10;
+  color: #ffb089;
+  font-weight: 600;
+}
+.sidebar nav a.active > svg {
+  color: var(--orange);
+}
+.nav-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The sidebar slides in as a drawer up to 900px wide (see the 641–900px and ≤640px rules above). */
+@media (max-width: 900px) {
+  .sidebar {
+    width: 236px;
+  }
+  .main-shell {
+    margin-left: 0;
+  }
+}
+
+/* ── Dashboard (Ryno Ops v1) ─────────────────────────────────────────────── */
+.dash {
+  --b2c: #f2a06f;
+  --b2b: #5b9cf5;
+  display: grid;
+  gap: 16px;
+}
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+.dash-kpi,
+.dash-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+}
+.dash-kpi {
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+}
+.dash-kpi-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dash-kpi strong {
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.dash-kpi-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+.dash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px;
+}
+.dash-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dash-card-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+}
+.dash-card-head p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.dash-columns {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 8px;
+  height: 210px;
+}
+.dash-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+}
+.dash-column-value {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.dash-column-bar {
+  width: 100%;
+  max-width: 64px;
+  border-radius: 6px 6px 2px 2px;
+  background: color-mix(in srgb, var(--orange) 55%, var(--surface, #fff));
+}
+.dash-column-bar.peak {
+  background: var(--orange);
+}
+.dash-column-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-ranks {
+  display: grid;
+  gap: 11px;
+}
+.dash-rank {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.9fr) minmax(0, 1.4fr) minmax(
+      32px,
+      auto
+    );
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.dash-rank-label {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-rank-track {
+  height: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+.dash-rank-track span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--b2c, #f0875a);
+}
+.dash-rank-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.dash-attention {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dash-attention li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.dash-attention li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.dash-attention-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+.dash-attention-text small {
+  color: var(--muted);
+}
+.dash-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.dash-tag.sos {
+  background: #4a1a1a;
+  color: #ff8d8d;
+}
+.dash-tag.alert {
+  background: #3d2a12;
+  color: #ffb45e;
+}
+.dash-tag.dispatch {
+  background: #3d3412;
+  color: #f2cf5b;
+}
+.dash-tag.kyc {
+  background: #3a2216;
+  color: #ff9a6b;
+}
+html:not(.dark) .dash-tag.sos {
+  background: #fde8e8;
+  color: #b42318;
+}
+html:not(.dark) .dash-tag.alert,
+html:not(.dark) .dash-tag.dispatch {
+  background: #fdf1d6;
+  color: #8a5a00;
+}
+html:not(.dark) .dash-tag.kyc {
+  background: #ffe9dd;
+  color: #a83910;
+}
+.dash-button {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dash-button:hover {
+  background: var(--surface-hover);
+}
+.dash-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.dash-table th {
+  padding: 0 8px 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+}
+.dash-table td {
+  padding: 9px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  vertical-align: middle;
+}
+.dash-table td small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.dash-pill,
+.dash-status {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.dash-status.s-resolved {
+  background: #163a26;
+  color: #6fdc9b;
+}
+.dash-status.s-assigned,
+.dash-status.s-follow_up {
+  background: #172a45;
+  color: #7fb2ff;
+}
+.dash-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 1280px) {
+  .dash-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .dash-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Orders (Ryno Ops v1) ────────────────────────────────────────────────── */
+.orders {
+  display: grid;
+  gap: 16px;
+}
+.orders-tabs {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.orders-tabs [role="tablist"] {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+.orders-tabs [role="tab"] {
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.orders-tabs [role="tab"].active {
+  border-bottom-color: var(--orange);
+  color: var(--ink);
+}
+.orders-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.orders-cards {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.orders-card {
+  text-align: left;
+  cursor: pointer;
+}
+.orders-card strong {
+  font-size: 24px;
+}
+.orders-card:hover {
+  border-color: color-mix(in srgb, var(--orange) 40%, var(--line));
+}
+.orders-card.active {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 9%, var(--surface, #fff));
+}
+.orders-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 16px;
+}
+.orders-list {
+  gap: 12px;
+}
+.orders-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(120px, 1fr));
+  gap: 8px;
+}
+.orders-filters input,
+.orders-filters select,
+.order-refund-fields input,
+.order-refund-fields select {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+.orders-table-wrap {
+  overflow-x: auto;
+}
+.orders-table tbody tr {
+  cursor: pointer;
+}
+.orders-table tbody tr:hover td {
+  background: var(--surface-hover);
+}
+.orders-table tbody tr.selected td {
+  background: color-mix(in srgb, var(--orange) 10%, var(--surface, #fff));
+}
+.orders-table tbody tr:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.orders-number {
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.orders-num,
+.orders-date {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.orders-type {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.orders-type.b2c {
+  background: #3a2216;
+  color: #ff9a6b;
+}
+.orders-type.b2b {
+  background: #172a45;
+  color: #7fb2ff;
+}
+.orders-empty {
+  padding: 28px 0;
+  text-align: center;
+}
+.order-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.order-pill.good {
+  background: #163a26;
+  color: #6fdc9b;
+}
+.order-pill.bad {
+  background: #4a1a1a;
+  color: #ff8d8d;
+}
+.order-pill.wait {
+  background: #3d3412;
+  color: #f2cf5b;
+}
+.order-pill.live {
+  background: #172a45;
+  color: #7fb2ff;
+}
+html:not(.dark) .order-pill.good {
+  background: #dcf5e6;
+  color: #13693a;
+}
+html:not(.dark) .order-pill.bad {
+  background: #fde8e8;
+  color: #b42318;
+}
+html:not(.dark) .order-pill.wait {
+  background: #fdf1d6;
+  color: #8a5a00;
+}
+html:not(.dark) .order-pill.live,
+html:not(.dark) .orders-type.b2b {
+  background: #e3eefc;
+  color: #1d4f99;
+}
+html:not(.dark) .orders-type.b2c {
+  background: #ffe9dd;
+  color: #a83910;
+}
+.order-side {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  gap: 16px;
+}
+.order-facts {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 9px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.order-facts dt {
+  color: var(--muted);
+}
+.order-facts dd {
+  margin: 0;
+  color: var(--ink);
+  text-align: right;
+}
+.order-facts dd small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.order-timeline {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.order-timeline li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 0 0 14px 20px;
+  border-left: 2px solid var(--line);
+  margin-left: 5px;
+}
+.order-timeline li:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+.order-timeline li::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: -7px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--orange);
+  box-shadow: 0 0 0 3px var(--surface, #fff);
+}
+.order-timeline-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.order-timeline-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.dash-segmented {
+  display: inline-flex;
+  gap: 4px;
+}
+.dash-segmented button {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dash-segmented button.active {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--accent-text);
+}
+.order-refund-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.order-refund-fields label {
+  display: grid;
+  gap: 5px;
+}
+.order-refund-fields span {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.order-refund-fields input:disabled {
+  opacity: 0.75;
+}
+.order-refund-submit {
+  justify-self: start;
+}
+.order-refund-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.order-error {
+  margin: 0;
+  color: #ff8d8d;
+  font-size: 12.5px;
+}
+@media (max-width: 1280px) {
+  .orders-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .orders-body {
+    grid-template-columns: 1fr;
+  }
+  .order-side {
+    position: static;
+  }
+}
+@media (max-width: 760px) {
+  .orders-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .orders-filters input {
+    grid-column: 1 / -1;
+  }
+  .orders-tabs {
+    flex-wrap: wrap;
+  }
+}
+.orders-nowrap {
+  max-width: 120px;
+}
+.orders-customer {
+  display: block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Drivers & KYC (Ryno Ops v1) ─────────────────────────────────────────── */
+.drivers-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.drivers-filters input,
+.drivers-invite-form input {
+  flex: 1 1 220px;
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+.drivers-filters .dash-segmented {
+  flex-wrap: wrap;
+}
+.drivers-name {
+  display: block;
+  color: var(--accent-text);
+}
+.drivers-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.drivers-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.button.drivers-small {
+  min-height: 0;
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+.dash-button.drivers-danger {
+  border-color: color-mix(in srgb, #e5484d 55%, var(--line));
+  color: #ff8d8d;
+}
+html:not(.dark) .dash-button.drivers-danger {
+  color: #b42318;
+}
+.drivers-blockers {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #f2cf5b 12%, transparent);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.drivers-docs,
+.drivers-invite-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.drivers-docs li,
+.drivers-invite-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.drivers-docs li:first-child,
+.drivers-invite-list li:first-child {
+  border-top: 0;
+}
+.drivers-docs strong,
+.drivers-invite-list strong {
+  display: block;
+  font-size: 13.5px;
+}
+.drivers-docs small,
+.drivers-invite-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.drivers-invite {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.drivers-invite-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.drivers-invite-form label {
+  display: grid;
+  gap: 5px;
+}
+.drivers-invite-form label span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.drivers-invite-form .order-error,
+.drivers-invite-form button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+@media (max-width: 1100px) {
+  .drivers-invite {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Safety (Ryno Ops v1) ────────────────────────────────────────────────── */
+.safety-counts {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.safety-body {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.safety-list {
+  display: grid;
+  gap: 10px;
+}
+.safety-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.safety-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.safety-item:hover {
+  background: var(--surface-hover);
+}
+.safety-item.active {
+  border-color: var(--orange);
+}
+.safety-item.urgent {
+  border-color: color-mix(in srgb, #e5484d 60%, var(--line));
+  background: color-mix(in srgb, #e5484d 10%, var(--surface));
+}
+.safety-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.safety-item strong {
+  font-size: 14px;
+}
+.safety-item small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.safety-detail {
+  display: grid;
+  gap: 12px;
+}
+.safety-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.safety-banner.urgent {
+  border-color: color-mix(in srgb, #e5484d 60%, var(--line));
+  background: color-mix(in srgb, #e5484d 16%, var(--surface));
+}
+.safety-banner strong {
+  display: block;
+  font-size: 15px;
+}
+.safety-banner small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.safety-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dash-button.safety-112 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: #b4232a;
+  background: #8f1d22;
+  color: #fff;
+}
+.safety-description {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.safety-log {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.safety-log li {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.safety-log li:first-child {
+  border-top: 0;
+}
+.safety-log time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.safety-log span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.safety-log span.internal {
+  color: var(--accent-text);
+}
+.safety-log p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+.safety-resolution {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.safety-note {
+  display: grid;
+  gap: 8px;
+}
+.safety-note label {
+  display: grid;
+  gap: 5px;
+}
+.safety-note label span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.safety-note textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.safety-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 1100px) {
+  .safety-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Customers (Ryno Ops v1) ─────────────────────────────────────────────── */
+.customers-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.customers-message small {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.customers-status {
+  justify-content: flex-start;
+}
+.customers-order {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.customers-order strong {
+  color: var(--accent-text);
+}
+.customers-order small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.customers-order-side {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ── Live map (Ryno Ops v1) ──────────────────────────────────────────────── */
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.live-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.live-counts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: 1px;
+}
+.live-dot.good {
+  background: #3ecf7a;
+}
+.live-dot.live {
+  background: #5b9dff;
+}
+.live-dot.wait {
+  background: #f2c94c;
+}
+.live-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+  gap: 16px;
+}
+.live-main,
+.live-side {
+  display: grid;
+  gap: 16px;
+}
+.live-queue,
+.live-drivers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-queue {
+  max-height: 340px;
+  overflow-y: auto;
+}
+.live-driver {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.live-driver:hover {
+  background: var(--surface-hover);
+}
+.live-driver.active {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 9%, var(--surface));
+}
+.live-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+}
+.live-driver-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.live-driver-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.live-reason {
+  display: grid;
+  gap: 5px;
+}
+.live-reason span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.live-reason select {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+@media (max-width: 1100px) {
+  .live-body {
+    grid-template-columns: 1fr;
+  }
+  .live-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.button.button-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.big-figure {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.big-figure small {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* ── Pricing (Ryno Ops v1) ───────────────────────────────────────────────── */
+.pricing-warning {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, #f2c94c 45%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, #f2c94c 14%, var(--surface));
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.pricing-pickers {
+  display: flex;
+  gap: 12px;
+}
+.pricing-pickers label {
+  display: grid;
+  gap: 5px;
+}
+.pricing-pickers span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pricing-pickers select {
+  min-width: 240px;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+.pricing-vehicles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pricing-vehicle {
+  display: grid;
+  gap: 3px;
+  min-width: 170px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.pricing-vehicle:hover {
+  background: var(--surface-hover);
+}
+.pricing-vehicle.active {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 9%, var(--surface));
+}
+.pricing-vehicle small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pricing-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+  gap: 16px;
+}
+.pricing-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pricing-input input {
+  width: 110px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pricing-input input[aria-invalid="true"] {
+  border-color: #e5484d;
+}
+.pricing-input input:disabled {
+  opacity: 0.6;
+}
+.pricing-input small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pricing-lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.pricing-lines div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.pricing-lines dt {
+  color: var(--muted);
+}
+.pricing-lines dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.pricing-total {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 17px;
+  font-weight: 700;
+}
+.pricing-driver {
+  margin: 0;
+  color: #6fdc9b;
+  font-size: 13px;
+}
+html:not(.dark) .pricing-driver {
+  color: #13693a;
+}
+@media (max-width: 1100px) {
+  .pricing-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Zones & vehicles (Ryno Ops v1) ──────────────────────────────────────── */
+.zones-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.zones-head-actions .dash-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zones-select,
+.zones-form input,
+.zones-form select,
+.zones-form textarea {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.zones-select {
+  width: auto;
+}
+.zones-form textarea {
+  padding: 9px 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}
+.zones-form {
+  display: grid;
+  gap: 12px;
+}
+.zones-form label {
+  display: grid;
+  gap: 5px;
+}
+.zones-form label > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.zones-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.zones-form p {
+  margin: 0;
+}
+.zones-invalid {
+  color: #ff8d8d;
+}
+html:not(.dark) .zones-invalid {
+  color: #b42318;
+}
+.zones-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+/* ── Staff (Ryno Ops v1) ─────────────────────────────────────────────────── */
+.staff-subhead {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+/* ── Payments & reports (Ryno Ops v1) ────────────────────────────────────── */
+.payments-audit-form {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.payments-audit-form select,
+.payments-audit-form input {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* ── Support (Ryno Ops v1) ───────────────────────────────────────────────── */
+.support-body {
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+}
+.support-search,
+.support-filters select,
+.support-canned {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+.support-chips {
+  flex-wrap: wrap;
+}
+.support-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.support-panel {
+  gap: 14px;
+}
+.support-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.support-panel-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.support-panel-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.support-thread {
+  display: grid;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+.support-bubble {
+  max-width: 78%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  justify-self: start;
+}
+.support-bubble.mine {
+  justify-self: end;
+  background: color-mix(in srgb, var(--orange) 16%, var(--surface));
+}
+.support-bubble.internal {
+  justify-self: end;
+  border: 1px dashed color-mix(in srgb, #f2c94c 55%, var(--line));
+  background: color-mix(in srgb, #f2c94c 10%, var(--surface));
+}
+.support-bubble span {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.support-bubble p {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.support-composer {
+  display: grid;
+  gap: 10px;
+}
+.support-composer textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  resize: vertical;
+}
+.support-canned {
+  width: auto;
+  max-width: 320px;
+}
+@media (max-width: 1100px) {
+  .support-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Marketing (Ryno Ops v1) ─────────────────────────────────────────────── */
+.marketing-code {
+  display: block;
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.marketing-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.marketing-assets li {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.marketing-assets img,
+.marketing-asset-empty {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--surface-subtle);
+}
+.marketing-asset-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.marketing-assets strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.marketing-assets small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ── Data import/export (Ryno Ops v1) ────────────────────────────────────── */
+.data-steps {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.data-steps li {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.data-steps li span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+.data-steps li.current {
+  border-color: var(--orange);
+  color: var(--ink);
+}
+.data-steps li.current span {
+  background: var(--orange);
+  color: #fff;
+}
+.data-steps li.done {
+  color: var(--ink);
+}
+.data-steps li.done span {
+  background: #163a26;
+  color: #6fdc9b;
+}
+.data-field {
+  display: grid;
+  gap: 5px;
+}
+.data-field span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.data-field select {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 13px;
+}
+.data-drop {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 24px 16px;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.data-drop.over {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 8%, transparent);
+}
+.data-drop strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.data-browse {
+  position: relative;
+  cursor: pointer;
+}
+.data-browse input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.data-export-options {
+  display: grid;
+  gap: 8px;
+}
+.data-export-options .pricing-vehicle {
+  min-width: 0;
+}
+.pricing-publish {
+  justify-self: start;
 }

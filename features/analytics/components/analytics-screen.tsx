@@ -11,51 +11,58 @@ import {
   type Point,
   type Row,
 } from "@/lib/cms/client";
-import { type ScreenProps } from "@/components/cms/screen-utils";
+import { LoadState } from "@/components/cms/ui";
 import {
-  Cell,
-  Chart,
-  LoadState,
-  Panel,
-  Stats,
-  Table,
-} from "@/components/cms/ui";
+  ColumnChart,
+  DashCard,
+  KpiRow,
+  RankBars,
+} from "@/components/cms/ops-ui";
+import { type ScreenProps } from "@/components/cms/screen-utils";
 
 type DriverMetric = Row & {
   period_delivered_count: number;
-  period_fare_revenue: string;
+  period_fare_revenue: string | null;
 };
+type Data = [
+  Aggregate<{
+    gross_fare_revenue: string;
+    bookings_count: number;
+    delivered_count: number;
+  }>,
+  Aggregate<{ series: Point[]; total: string }>,
+  Aggregate<{ series: { date: string; bookings_count: number }[] }>,
+  Aggregate<{ items: Row[] }>,
+  Aggregate<{
+    items: { name: string; bookings_count: number; share_percent: number }[];
+  }>,
+  Aggregate<Page<DriverMetric>>,
+  Aggregate<{
+    items: Row[];
+    average_rating: string | null;
+    rating_count: number;
+  }>,
+  Aggregate<{
+    total: number;
+    items: { actor_type: string; reason_code: string; count: number }[];
+  }>,
+];
+
+const short = (v: number) =>
+  v >= 100_000
+    ? `${(v / 100_000).toFixed(1)}L`
+    : v >= 1000
+      ? `${(v / 1000).toFixed(1)}k`
+      : String(Math.round(v));
+const day = (date: string) =>
+  new Date(date).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+
 export function AnalyticsScreen({ period, actions }: ScreenProps) {
-  const state = useApi<
-    [
-      Aggregate<{
-        gross_fare_revenue: string;
-        bookings_count: number;
-        average_rating: null;
-        on_time_rate_percent: null;
-      }>,
-      Aggregate<{ series: Point[]; total: string }>,
-      Aggregate<{ series: { date: string; bookings_count: number }[] }>,
-      Aggregate<{ items: Row[] }>,
-      Aggregate<{
-        items: {
-          name: string;
-          bookings_count: number;
-          share_percent: number;
-        }[];
-      }>,
-      Aggregate<Page<DriverMetric>>,
-      Aggregate<{
-        items: Row[];
-        average_rating: string | null;
-        rating_count: number;
-      }>,
-      Aggregate<{
-        total: number;
-        items: { actor_type: string; reason_code: string; count: number }[];
-      }>,
-    ]
-  >(
+  const state = useApi<Data>(
     [
       "overview",
       "revenue",
@@ -81,153 +88,233 @@ export function AnalyticsScreen({ period, actions }: ScreenProps) {
     ratings,
     cancellations,
   ] = state.data;
-  const max = Math.max(...demand.data.series.map((p) => p.bookings_count), 1);
+  const bookings = overview.data.bookings_count;
+  const cancelRate = bookings
+    ? Math.round((cancellations.data.total / bookings) * 100)
+    : null;
+  const delivered = overview.data.delivered_count;
+  const avgFare =
+    delivered && delivered > 0
+      ? Number(overview.data.gross_fare_revenue) / delivered
+      : null;
+
   return (
-    <>
-      <Stats
+    <div className="orders">
+      <KpiRow
         items={[
           {
-            label: "Revenue · selected period",
+            label: "Revenue",
             value: rupees(overview.data.gross_fare_revenue),
-            note: dateLabel(period),
+            note: `Delivered fares · ${dateLabel(period)}`,
           },
           {
             label: "Bookings",
-            value: number(overview.data.bookings_count),
-            note: "All booking statuses",
+            value: number(bookings),
+            note: "Every status, by booking date",
           },
           {
-            label: "Average ride rating",
+            label: "Average fare",
+            value: avgFare == null ? "—" : rupees(avgFare.toFixed(2)),
+            note: `Across ${number(delivered)} delivered orders`,
+          },
+          {
+            label: "Cancellation rate",
+            value: cancelRate == null ? "—" : `${cancelRate}%`,
+            note: `${number(cancellations.data.total)} cancelled`,
+          },
+          {
+            label: "Average rating",
             value: ratings.data.average_rating
               ? `${Number(ratings.data.average_rating).toFixed(1)} / 5`
-              : "Not available",
+              : "—",
             note: ratings.data.rating_count
-              ? `${number(ratings.data.rating_count)} rating${ratings.data.rating_count === 1 ? "" : "s"} in this period`
-              : "No ratings in this period",
+              ? `${number(ratings.data.rating_count)} rating${ratings.data.rating_count === 1 ? "" : "s"}`
+              : "No ratings yet",
           },
         ]}
       />
-      <div className="grid wide">
-        <Panel
-          title="Revenue over time"
-          sub={`${rupees(revenue.data.total)} · delivered fares`}
+
+      <div className="dash-grid">
+        <DashCard
+          title="Revenue per day"
+          sub={`${rupees(revenue.data.total)} from delivered orders`}
         >
-          <Chart points={revenue.data.series} />
-        </Panel>
-        <Panel title="Daily ride demand" sub={dateLabel(period)}>
-          <div className="bar-chart">
-            {demand.data.series.map((p) => (
-              <div key={p.date}>
-                <div
-                  style={{
-                    height: `${Math.max(p.bookings_count ? 5 : 0, (p.bookings_count / max) * 100)}%`,
-                  }}
-                  title={`${p.date}: ${p.bookings_count} bookings`}
-                />
-                <small>{new Date(p.date).getUTCDate()}</small>
-              </div>
-            ))}
-          </div>
-          <p className="chart-note">
-            Booking creation date · market-local calendar days
-          </p>
-        </Panel>
-      </div>
-      <div className="grid wide">
-        <Panel
-          title="Most repeated customers"
-          sub="Ranked by delivered fare revenue"
-        >
-          <Table
-            heads={["Customer", "Revenue rank", "Fare revenue", "Delivered"]}
-            rows={customers.data.items.map((r) => [
-              <Cell
-                key="c"
-                title={String(r.display_name)}
-                sub={
-                  r.customer_type === "BUSINESS"
-                    ? "B2B · Business"
-                    : "B2C · Individual"
-                }
-              />,
-              `#${r.revenue_rank}`,
-              rupees(r.period_fare_revenue),
-              number(r.period_delivered_count),
-            ])}
+          <ColumnChart
+            label="Revenue per day"
+            format={short}
+            points={revenue.data.series.map((p) => ({
+              label: String(new Date(p.date).getUTCDate()),
+              value: Number(p.amount ?? 0),
+              title: `${day(p.date)}: ${rupees(p.amount ?? 0)} from ${p.bookings_count} orders`,
+            }))}
           />
-        </Panel>
-        <Panel
-          title="Most-booked pickup areas"
-          sub="Pickup areas in active zones"
-        >
-          <div className="area-list">
-            {areas.data.items.length === 0 && (
-              <p className="muted">No pickup areas for this period.</p>
-            )}
-            {areas.data.items.map((r) => (
-              <div key={r.name}>
-                <div>
-                  <span>{r.name}</span>
-                  <strong>
-                    {number(r.bookings_count)} · {r.share_percent}%
-                  </strong>
-                </div>
-                <div className="track">
-                  <span style={{ width: r.share_percent + "%" }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      </div>
-      <Panel
-        title="Top riders & performance"
-        sub="Delivered counts and fares for the selected period · lifetime ratings"
-      >
-        <Table
-          heads={["Rider", "Delivered", "Fare revenue", "Rating"]}
-          rows={drivers.data.items.map((r) => [
-            <Cell
-              key="r"
-              title={`${r.first_name} ${r.last_name || ""}`}
-              sub={String(r.driver_number)}
-            />,
-            number(r.period_delivered_count),
-            rupees(r.period_fare_revenue),
-            r.rating == null
-              ? "—"
-              : `${Number(r.rating).toFixed(1)} (${number(r.rating_count)})`,
-          ])}
-        />
-      </Panel>
-      <div className="grid">
-        <Panel title="Ride ratings" sub="Customer ratings given after delivery">
-          <Table
-            heads={["Order", "Rating", "Feedback"]}
-            rows={ratings.data.items
-              .slice(0, 7)
-              .map((r) => [
-                String(r.order_number),
-                String(r.rating),
-                r.comment ? String(r.comment) : "—",
-              ])}
-            empty="No ratings for this period."
+        </DashCard>
+        <DashCard title="Bookings per day" sub="By booking date, market days">
+          <ColumnChart
+            points={demand.data.series.map((p) => ({
+              label: String(new Date(p.date).getUTCDate()),
+              value: p.bookings_count,
+              title: `${day(p.date)}: ${p.bookings_count} bookings`,
+            }))}
           />
-        </Panel>
-        <Panel
+        </DashCard>
+      </div>
+
+      <div className="dash-grid">
+        <DashCard title="Busiest pickup areas" sub="Share of bookings">
+          {areas.data.items.length === 0 ? (
+            <p className="dash-empty">No pickup areas in this period.</p>
+          ) : (
+            <RankBars
+              rows={areas.data.items.map((a) => ({
+                label: a.name,
+                value: a.bookings_count,
+                display: `${number(a.bookings_count)} · ${a.share_percent}%`,
+              }))}
+            />
+          )}
+        </DashCard>
+        <DashCard
           title="Why rides get cancelled"
-          sub={`${number(cancellations.data.total)} cancellations · cancellation attribution`}
+          sub={`${number(cancellations.data.total)} cancellations`}
         >
-          <Table
-            heads={["Cancelled by", "Reason", "Bookings"]}
-            rows={cancellations.data.items.map((r) => [
-              label(r.actor_type),
-              label(r.reason_code),
-              number(r.count),
-            ])}
-          />
-        </Panel>
+          {cancellations.data.items.length === 0 ? (
+            <p className="dash-empty">No cancellations in this period.</p>
+          ) : (
+            <RankBars
+              rows={cancellations.data.items.map((c) => ({
+                label: `${label(c.reason_code)} · ${label(c.actor_type).toLowerCase()}`,
+                value: c.count,
+                display: number(c.count),
+              }))}
+            />
+          )}
+        </DashCard>
       </div>
-    </>
+
+      <div className="dash-grid">
+        <DashCard title="Top customers" sub="By delivered fare revenue">
+          {customers.data.items.length === 0 ? (
+            <p className="dash-empty">No customer revenue in this period.</p>
+          ) : (
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Customer</th>
+                  <th>Delivered</th>
+                  <th>Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.data.items.map((r) => (
+                  <tr key={String(r.id ?? r.display_name)}>
+                    <td className="orders-num">{String(r.revenue_rank)}</td>
+                    <td>
+                      <strong>{String(r.display_name)}</strong>
+                      <small>
+                        {r.customer_type === "BUSINESS" ? "B2B" : "B2C"}
+                      </small>
+                    </td>
+                    <td className="orders-num">
+                      {number(r.period_delivered_count)}
+                    </td>
+                    <td className="orders-num">
+                      {rupees(r.period_fare_revenue)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </DashCard>
+        <DashCard
+          title="Top drivers"
+          sub="Deliveries in the period · lifetime rating"
+        >
+          {drivers.data.items.length === 0 ? (
+            <p className="dash-empty">No deliveries in this period.</p>
+          ) : (
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Driver</th>
+                  <th>Delivered</th>
+                  <th>Fares</th>
+                  <th>Rating</th>
+                </tr>
+              </thead>
+              <tbody>
+                {drivers.data.items.map((r) => (
+                  <tr key={String(r.id ?? r.driver_number)}>
+                    <td>
+                      <strong>
+                        {[r.first_name, r.last_name].filter(Boolean).join(" ")}
+                      </strong>
+                      <small>{String(r.driver_number)}</small>
+                    </td>
+                    <td className="orders-num">
+                      {number(r.period_delivered_count)}
+                    </td>
+                    <td className="orders-num">
+                      {r.period_fare_revenue == null
+                        ? "—"
+                        : rupees(r.period_fare_revenue)}
+                    </td>
+                    <td className="orders-num">
+                      {r.rating == null
+                        ? "—"
+                        : `★ ${Number(r.rating).toFixed(1)}`}
+                      {r.rating_count ? (
+                        <small>
+                          {number(r.rating_count)} rating
+                          {Number(r.rating_count) === 1 ? "" : "s"}
+                        </small>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </DashCard>
+      </div>
+
+      <div className="dash-grid">
+        <DashCard
+          title="Latest ratings"
+          sub="What customers said after delivery"
+        >
+          {ratings.data.items.length === 0 ? (
+            <p className="dash-empty">No ratings in this period.</p>
+          ) : (
+            <ul className="drivers-docs">
+              {ratings.data.items.slice(0, 7).map((r, i) => (
+                <li key={String(r.order_number) + i}>
+                  <div>
+                    <strong>{String(r.order_number)}</strong>
+                    <small>
+                      {r.comment ? String(r.comment) : "No comment"}
+                    </small>
+                  </div>
+                  <span
+                    className={
+                      "order-pill " +
+                      (Number(r.rating) >= 4
+                        ? "good"
+                        : Number(r.rating) <= 2
+                          ? "bad"
+                          : "wait")
+                    }
+                  >
+                    ★ {String(r.rating)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DashCard>
+      </div>
+    </div>
   );
 }
