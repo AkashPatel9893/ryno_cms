@@ -110,6 +110,7 @@ export function Modal({
                   defaultValue={field.value}
                   min={field.min}
                   max={field.max}
+                  accept={field.accept}
                   disabled={busy}
                 />
               )}

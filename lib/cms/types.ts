@@ -84,6 +84,8 @@ export type FormField = {
   value?: string;
   min?: string;
   max?: string;
+  /** File inputs only: accepted MIME types, e.g. "image/png,image/jpeg". */
+  accept?: string;
 };
 export type Dialog = {
   title: string;

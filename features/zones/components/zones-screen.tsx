@@ -11,6 +11,8 @@ import {
   createVehicleTypeDialog,
   editVehicleTypeDialog,
   toggleVehicleTypeDialog,
+  uploadVehicleTypeImage,
+  removeVehicleTypeImageDialog,
   type VehicleType,
 } from "./zone-dialogs";
 
@@ -315,6 +317,7 @@ function VehicleTypes({ actions }: { actions: Actions }) {
         <table className="dash-table">
           <thead>
             <tr>
+              <th>Image</th>
               <th>Vehicle</th>
               <th>Code</th>
               <th>Max load</th>
@@ -328,6 +331,20 @@ function VehicleTypes({ actions }: { actions: Actions }) {
           <tbody>
             {vehicles.map((v) => (
               <tr key={v.id}>
+                <td>
+                  {v.image_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={v.image_url}
+                      alt={v.display_name}
+                      width={64}
+                      height={44}
+                      style={{ objectFit: "contain" }}
+                    />
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td>
                   <strong>{v.display_name}</strong>
                   <small>{label(v.category)}</small>
@@ -373,6 +390,20 @@ function VehicleTypes({ actions }: { actions: Actions }) {
                       onClick={() => editVehicleTypeDialog(actions, v)}
                     >
                       Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="dash-button"
+                      onClick={() => uploadVehicleTypeImage(actions, v)}
+                    >
+                      Upload image
+                    </button>
+                    <button
+                      type="button"
+                      className="dash-button"
+                      onClick={() => removeVehicleTypeImageDialog(actions, v)}
+                    >
+                      Remove image
                     </button>
                     <button
                       type="button"

@@ -19,6 +19,25 @@ export type VehicleType = {
   has_active_pricing: boolean;
 };
 
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+function assertImageFile(file: File) {
+  if (!IMAGE_TYPES.includes(file.type))
+    throw new Error("Choose a PNG, JPEG or WEBP image.");
+  if (file.size > IMAGE_MAX_BYTES)
+    throw new Error("Choose an image up to 5 MB.");
+}
+
+function sendVehicleImage(vehicleTypeId: string, file: File) {
+  const form = new FormData();
+  form.set("file", file);
+  return api(`/admin/vehicle-types/${vehicleTypeId}/image`, {
+    method: "POST",
+    body: form,
+  });
+}
+
 export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
   const dimension = (value: number | null) =>
     value == null ? "" : String(value);
@@ -142,8 +161,8 @@ export function createVehicleTypeDialog(actions: Actions) {
     body: (
       <p>
         This creates an active vehicle type visible in the apps. Configure its
-        pricing separately before customers book it. Its image uses the backend
-        fallback until an image is configured.
+        pricing separately before customers book it. Without an image it uses
+        the backend default picture.
       </p>
     ),
     fields: [
@@ -185,6 +204,12 @@ export function createVehicleTypeDialog(actions: Actions) {
           { value: "true", label: "Yes" },
         ],
       },
+      {
+        name: "image",
+        label: "Image (optional, PNG, JPEG or WEBP up to 5 MB)",
+        type: "file",
+        accept: IMAGE_TYPES.join(","),
+      },
     ],
     submitLabel: "Create vehicle type",
     submit: async (form) => {
@@ -201,7 +226,10 @@ export function createVehicleTypeDialog(actions: Actions) {
         throw new Error("Enter a display name of up to 100 characters.");
       if (!Number.isFinite(capacity) || capacity <= 0)
         throw new Error("Enter a payload greater than zero.");
-      await post("/admin/vehicle-types", {
+      const image = form.get("image");
+      const imageFile = image instanceof File && image.size > 0 ? image : null;
+      if (imageFile) assertImageFile(imageFile);
+      const created = await post<{ id: string }>("/admin/vehicle-types", {
         code,
         display_name: displayName,
         category: form.get("category"),
@@ -212,6 +240,19 @@ export function createVehicleTypeDialog(actions: Actions) {
           form.get("requires_fitness_certificate") === "true",
         is_active: true,
       });
+      if (imageFile) {
+        try {
+          await sendVehicleImage(created.id, imageFile);
+        } catch (err) {
+          actions.refresh();
+          actions.notify(
+            `Vehicle type created, but the image upload failed: ${
+              err instanceof Error ? err.message : "unknown error"
+            }. Use Upload image to retry.`,
+          );
+          return;
+        }
+      }
       actions.refresh();
       actions.notify(
         "Vehicle type created. Configure pricing before accepting bookings.",
@@ -284,6 +325,52 @@ export function createMarketDialog(actions: Actions) {
       });
       actions.refresh();
       actions.notify(`Market ${name} (${code}) created.`);
+    },
+  });
+}
+
+/** Opens the file picker, then uploads the picture for a vehicle type (PNG, JPEG or WEBP, up to 5 MB). */
+export function uploadVehicleTypeImage(actions: Actions, vehicle: VehicleType) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = IMAGE_TYPES.join(",");
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      assertImageFile(file);
+      await sendVehicleImage(vehicle.id, file);
+      actions.refresh();
+      actions.notify(`${vehicle.display_name} image updated.`);
+    } catch (err) {
+      actions.notify(
+        err instanceof Error ? err.message : "Failed to upload the image.",
+      );
+    }
+  };
+  input.click();
+}
+
+/** Removes the uploaded picture; the backend then serves its default image for this type. */
+export function removeVehicleTypeImageDialog(
+  actions: Actions,
+  vehicle: VehicleType,
+) {
+  actions.dialog({
+    title: `Remove image for ${vehicle.display_name}`,
+    body: (
+      <p>
+        The uploaded picture is deleted and the app default image is shown for
+        this vehicle type instead.
+      </p>
+    ),
+    submitLabel: "Remove image",
+    submit: async () => {
+      await api(`/admin/vehicle-types/${vehicle.id}/image`, {
+        method: "DELETE",
+      });
+      actions.refresh();
+      actions.notify(`${vehicle.display_name} image removed.`);
     },
   });
 }
