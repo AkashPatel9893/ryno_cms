@@ -1,6 +1,7 @@
 "use client";
 
 import { dateTime, label, post, useApi, type Actions } from "@/lib/cms/client";
+import { RequestError } from "@/lib/cms/error";
 import {
   Badge,
   Button,
@@ -149,6 +150,21 @@ export function reviewDecision(
   });
 }
 
+/** Turns a backend error's `details` into short readable lines, whatever shape it has. */
+function blockingChecks(details: unknown): string[] {
+  const lines: string[] = [];
+  const readable = (text: string) =>
+    text.replace(/[_:]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const walk = (value: unknown) => {
+    if (typeof value === "string") lines.push(readable(value));
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object")
+      Object.values(value as Record<string, unknown>).forEach(walk);
+  };
+  walk(details);
+  return Array.from(new Set(lines.filter(Boolean)));
+}
+
 export function onboardingDecision(
   actions: Actions,
   driverId: string,
@@ -179,7 +195,18 @@ export function onboardingDecision(
       const reason = String(form.get("reason") || "").trim();
       if (reason.length < 3)
         throw new Error("Enter a reason of at least 3 characters.");
-      await post(`/admin/onboarding/${driverId}/${decision}`, { reason });
+      try {
+        await post(`/admin/onboarding/${driverId}/${decision}`, { reason });
+      } catch (error) {
+        // The backend says which checks failed in `details`; show them, not just "failed".
+        const blockers = blockingChecks(
+          error instanceof RequestError ? error.details : null,
+        );
+        if (blockers.length === 0) throw error;
+        throw new Error(
+          `${error instanceof Error ? error.message : "Request failed"}: ${blockers.join("; ")}. Decide the pending documents first.`,
+        );
+      }
       actions.refresh();
       actions.notify(
         decision === "approve"

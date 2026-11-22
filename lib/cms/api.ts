@@ -31,7 +31,9 @@ client.interceptors.request.use(async (config: RetriableRequest) => {
 
 client.interceptors.response.use(
   undefined,
-  async (error: AxiosError<{ message?: string; code?: string }>) => {
+  async (
+    error: AxiosError<{ message?: string; code?: string; details?: unknown }>,
+  ) => {
     const config = error.config as RetriableRequest | undefined;
     const token = config?.accessToken;
     if (
@@ -78,6 +80,7 @@ client.interceptors.response.use(
           ? `Request failed (${error.response.status}). Try again.`
           : "Could not connect. Try again."),
       data?.code || "REQUEST_FAILED",
+      data?.details ?? null,
     );
   },
 );
