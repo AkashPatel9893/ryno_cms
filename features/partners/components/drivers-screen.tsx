@@ -18,6 +18,7 @@ import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import { onboardingDecision, type PendingDriver } from "./driver-verification";
 import { DriverSidePanel } from "./driver-side-panel";
+import { ExpiringDocuments } from "./expiring-documents";
 import {
   AvailabilityPill,
   KycPill,
@@ -33,7 +34,12 @@ const chips = [
   { name: "Offline", params: { availability: "OFFLINE" } },
   { name: "Suspended", params: { account_status: "SUSPENDED" } },
 ] as const;
-const tabs = ["All drivers", "Applications", "Invitations"] as const;
+const tabs = [
+  "All drivers",
+  "Applications",
+  "Expiring documents",
+  "Invitations",
+] as const;
 type Tab = (typeof tabs)[number];
 
 export function DriversScreen({ period, actions }: ScreenProps) {
@@ -73,6 +79,7 @@ export function DriversScreen({ period, actions }: ScreenProps) {
           error={applications.error}
         />
       )}
+      {tab === "Expiring documents" && <ExpiringDocuments actions={actions} />}
       {tab === "Invitations" && <Invitations actions={actions} />}
     </div>
   );
@@ -231,6 +238,7 @@ function Applications({
             <thead>
               <tr>
                 <th>Applicant</th>
+                <th>Vehicle</th>
                 <th>Stage</th>
                 <th>Submitted</th>
                 <th />
@@ -243,10 +251,25 @@ function Applications({
                     <strong>{a.name}</strong>
                     <small>{a.driver_number}</small>
                   </td>
+                  <td>{a.vehicle_type?.name ?? "—"}</td>
                   <td>
                     <span className="order-pill wait">
                       {label(a.onboarding_status)}
                     </span>
+                    {a.documents_required != null && (
+                      <small>
+                        {a.documents_uploaded ?? 0} of {a.documents_required}{" "}
+                        documents
+                      </small>
+                    )}
+                    {a.digilocker_status && (
+                      <small>
+                        DigiLocker:{" "}
+                        {a.digilocker_status === "NOT_TRIED"
+                          ? "not tried"
+                          : label(a.digilocker_status).toLowerCase()}
+                      </small>
+                    )}
                   </td>
                   <td className="orders-date">
                     {a.submitted_at ? dateTime(a.submitted_at) : "—"}
@@ -315,6 +338,7 @@ function Invitations({ actions }: { actions: Actions }) {
   const rows = list.data?.[0];
   const pending = rows?.items.filter((r) => r.status === "PENDING") ?? [];
   const joined = rows?.items.filter((r) => r.status === "JOINED") ?? [];
+  const cancelled = rows?.items.filter((r) => r.status === "CANCELLED") ?? [];
 
   return (
     <div className="drivers-invite">
@@ -379,7 +403,11 @@ function Invitations({ actions }: { actions: Actions }) {
 
       <DashCard
         title="Pending invitations"
-        sub={rows ? `${pending.length} pending · ${joined.length} joined` : ""}
+        sub={
+          rows
+            ? `${pending.length} pending · ${joined.length} joined${cancelled.length ? ` · ${cancelled.length} cancelled` : ""}`
+            : ""
+        }
       >
         {!rows ? (
           <LoadState error={list.error} retry={actions.refresh} />
@@ -387,7 +415,7 @@ function Invitations({ actions }: { actions: Actions }) {
           <p className="dash-empty">No invitations yet.</p>
         ) : (
           <ul className="drivers-invite-list">
-            {[...pending, ...joined].map((r) => (
+            {[...pending, ...joined, ...cancelled].map((r) => (
               <li key={String(r.id)}>
                 <div>
                   <strong>{String(r.name)}</strong>
@@ -395,12 +423,51 @@ function Invitations({ actions }: { actions: Actions }) {
                     {phoneOf(r)} · sent {dateTime(r.created_at)}
                   </small>
                 </div>
-                <span
-                  className={
-                    "order-pill " + (r.status === "JOINED" ? "good" : "wait")
-                  }
-                >
-                  {label(r.status)}
+                <span className="drivers-row-actions">
+                  <span
+                    className={
+                      "order-pill " +
+                      (r.status === "JOINED"
+                        ? "good"
+                        : r.status === "CANCELLED"
+                          ? ""
+                          : "wait")
+                    }
+                  >
+                    {label(r.status)}
+                  </span>
+                  {r.status === "PENDING" && (
+                    <button
+                      type="button"
+                      className="dash-button"
+                      onClick={() =>
+                        actions.dialog({
+                          title: `Cancel invitation · ${String(r.name)}`,
+                          fields: [
+                            { name: "reason", label: "Reason", required: true },
+                          ],
+                          submitLabel: "Cancel invitation",
+                          submit: async (form) => {
+                            const reason = String(
+                              form.get("reason") || "",
+                            ).trim();
+                            if (reason.length < 3)
+                              throw new Error(
+                                "Give a reason (at least 3 characters).",
+                              );
+                            await post(
+                              `/admin/driver-invitations/${r.id}/cancel`,
+                              { reason },
+                            );
+                            actions.refresh();
+                            actions.notify("Invitation cancelled.");
+                          },
+                        })
+                      }
+                    >
+                      Cancel
+                    </button>
+                  )}
                 </span>
               </li>
             ))}

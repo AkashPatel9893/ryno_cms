@@ -17,6 +17,16 @@ export type SupportTicket = {
   subject: string;
   order_id: string | null;
   assigned_to_user_id: string | null;
+  assigned_to_name?: string | null;
+  created_by_name?: string | null;
+  requester?: {
+    type: string;
+    user_id: string;
+    name: string | null;
+    phone_masked: string;
+    phone_full?: string | null;
+  } | null;
+  order_number?: string | null;
   resolution_note: string | null;
   created_at: string;
 };
@@ -31,6 +41,9 @@ type QueueItem = {
   ticket_number: string;
   order_id: string | null;
   handoff_requested_at: string | null;
+  requester_type?: string | null;
+  requester_name?: string | null;
+  topic?: string | null;
 };
 type Workspace = { user: { id: string } };
 
@@ -257,12 +270,21 @@ function TicketInbox({
                       </span>
                     </span>
                     <small>
+                      {t.requester?.name ||
+                        t.created_by_name ||
+                        t.requester?.phone_masked ||
+                        "Unknown requester"}
+                      {t.requester ? ` (${label(t.requester.type)})` : ""}
+                      {t.order_number ? ` · ${t.order_number}` : ""}
+                    </small>
+                    <small>
                       {label(t.category)} · {label(t.status)} ·{" "}
                       {!t.assigned_to_user_id
                         ? "Unassigned"
                         : t.assigned_to_user_id === myId
                           ? "You"
-                          : `Staff ${t.assigned_to_user_id.slice(0, 8)}`}
+                          : (t.assigned_to_name ??
+                            `Staff ${t.assigned_to_user_id.slice(0, 8)}`)}
                       {t.channel === "LIVE_CHAT" ? " · Live chat" : ""}
                     </small>
                   </button>
@@ -341,6 +363,7 @@ function ChatQueue({
             <thead>
               <tr>
                 <th>Chat</th>
+                <th>Requester</th>
                 <th>Asked for a person</th>
                 <th>Waiting</th>
                 <th />
@@ -350,6 +373,17 @@ function ChatQueue({
               {rows.map((c) => (
                 <tr key={c.id}>
                   <td className="orders-number">{c.ticket_number}</td>
+                  <td>
+                    {c.requester_name || "Unknown"}
+                    <small>
+                      {[
+                        c.requester_type ? label(c.requester_type) : null,
+                        c.topic ? label(c.topic) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </td>
                   <td className="orders-date">
                     {c.handoff_requested_at
                       ? dateTime(c.handoff_requested_at)

@@ -37,7 +37,13 @@ type ChangeValues = z.infer<typeof changeSchema>;
  * Admin sign-in with email and password. New and reset accounts get a temporary password, which
  * must be changed before anything else works (the backend answers PASSWORD_CHANGE_REQUIRED).
  */
-export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
+export function LoginGate({
+  onSignedIn,
+  notice = "",
+}: {
+  onSignedIn: () => void;
+  notice?: string;
+}) {
   // Kept only in memory, to send as the current password when it must be changed.
   const [temporary, setTemporary] = useState<{
     email: string;
@@ -75,6 +81,7 @@ export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
               />
             ) : (
               <SignInForm
+                notice={notice}
                 onSignedIn={onSignedIn}
                 onMustChange={(email, password) =>
                   setTemporary({ email, password })
@@ -110,9 +117,11 @@ function Intro({ title, text }: { title: string; text: string }) {
 }
 
 function SignInForm({
+  notice,
   onSignedIn,
   onMustChange,
 }: {
+  notice: string;
   onSignedIn: () => void;
   onMustChange: (email: string, password: string) => void;
 }) {
@@ -154,6 +163,11 @@ function SignInForm({
         onSubmit={handleSubmit(submit)}
         noValidate
       >
+        {notice && (
+          <div className="inline-error" role="status">
+            {notice}
+          </div>
+        )}
         <label>
           Work email
           <Input

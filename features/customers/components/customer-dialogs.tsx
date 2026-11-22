@@ -1,5 +1,13 @@
 "use client";
-import { api, post, type Actions, type Row } from "@/lib/cms/client";
+import {
+  api,
+  post,
+  RequestError,
+  type Actions,
+  type Row,
+} from "@/lib/cms/client";
+
+const GSTIN = /^[0-9]{2}[A-Z0-9]{10}[0-9A-Z]{3}$/;
 
 export function createBusinessAccountDialog(actions: Actions) {
   actions.dialog({
@@ -83,6 +91,21 @@ export function editBusinessAccountDialog(actions: Actions, account: Row) {
         value: String(account.payment_terms || "PREPAID"),
       },
       {
+        name: "credit_limit",
+        label: "Credit limit (₹, empty = none)",
+        type: "number",
+        min: "0",
+        value:
+          account.credit_limit == null
+            ? ""
+            : String(Number(account.credit_limit)),
+      },
+      {
+        name: "gstin",
+        label: "GSTIN (empty = none)",
+        value: account.gstin == null ? "" : String(account.gstin),
+      },
+      {
         name: "reason",
         label: "Reason for change",
         required: true,
@@ -94,15 +117,34 @@ export function editBusinessAccountDialog(actions: Actions, account: Row) {
       const displayName = String(form.get("display_name") || "").trim();
       const terms = String(form.get("payment_terms") || "PREPAID");
       const reason = String(form.get("reason") || "").trim();
+      const credit = String(form.get("credit_limit") || "").trim();
+      const gstin = String(form.get("gstin") || "")
+        .trim()
+        .toUpperCase();
+      if (credit && !(Number(credit) >= 0))
+        throw new Error("Credit limit must be 0 or more.");
+      if (gstin && !GSTIN.test(gstin))
+        throw new Error("GSTIN must be 15 characters, like 29ABCDE1234F1Z5.");
 
-      await api(`/admin/business-accounts/${account.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          display_name: displayName,
-          payment_terms: terms,
-          reason,
-        }),
-      });
+      try {
+        await api(`/admin/business-accounts/${account.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            display_name: displayName,
+            payment_terms: terms,
+            credit_limit: credit ? Number(credit).toFixed(2) : null,
+            gstin: gstin || null,
+            reason,
+            ...(typeof account.version === "number"
+              ? { version: account.version }
+              : {}),
+          }),
+        });
+      } catch (error) {
+        if (error instanceof RequestError && error.code === "INVALID_GSTIN")
+          throw new Error("The backend says this GSTIN isn't valid.");
+        throw error;
+      }
       actions.refresh();
       actions.notify("B2B account updated.");
     },

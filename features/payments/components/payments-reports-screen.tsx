@@ -14,8 +14,6 @@ import {
   useApi,
   type Actions,
   type Aggregate,
-  type Order,
-  type Page,
   type Period,
 } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
@@ -265,6 +263,7 @@ type AuditEntry = {
   id: string;
   actor_type: string;
   actor_user_id: string | null;
+  actor_name?: string | null;
   action: string;
   details: Record<string, unknown> | null;
   created_at: string;
@@ -272,6 +271,7 @@ type AuditEntry = {
 type AdminAction = {
   id: string;
   admin_user_id: string | null;
+  admin_name?: string | null;
   action_type: string;
   reason: string | null;
   created_at: string;
@@ -305,21 +305,12 @@ function AuditHistory() {
       let title = id;
       // Orders can be found by their number; everything else needs its ID.
       if (type === "order" && !UUID.test(id)) {
-        // The backend allows at most 366 days per search, so look back one year.
-        const today = new Date();
-        const yearAgo = new Date(today.getTime() - 365 * 86_400_000);
-        const page = await api<Page<Order>>(
-          `/admin/order-register?${new URLSearchParams({
-            q: id,
-            limit: "5",
-            from: yearAgo.toISOString().slice(0, 10),
-            to: today.toISOString().slice(0, 10),
-          })}`,
-        );
-        const order = page.items.find(
-          (o) => o.order_number.toLowerCase() === id.toLowerCase(),
-        );
-        if (!order) throw new Error(`No order numbered ${id}.`);
+        // Exact match on the number, with no date window.
+        const order = await api<{ id: string; order_number: string }>(
+          `/admin/orders/by-number/${encodeURIComponent(id)}`,
+        ).catch(() => {
+          throw new Error(`No order numbered ${id}.`);
+        });
         id = order.id;
         title = order.order_number;
       } else if (!UUID.test(id)) {
@@ -333,17 +324,21 @@ function AuditHistory() {
       const rows = [
         ...audit.map((a) => ({
           at: a.created_at,
-          who: a.actor_user_id
-            ? `${label(a.actor_type)} ${a.actor_user_id.slice(0, 8)}`
-            : label(a.actor_type),
+          who: a.actor_name
+            ? `${a.actor_name} (${label(a.actor_type)})`
+            : a.actor_user_id
+              ? `${label(a.actor_type)} ${a.actor_user_id.slice(0, 8)}`
+              : label(a.actor_type),
           what: label(a.action),
           reason: "",
         })),
         ...admin.map((a) => ({
           at: a.created_at,
-          who: a.admin_user_id
-            ? `Staff ${a.admin_user_id.slice(0, 8)}`
-            : "System",
+          who:
+            a.admin_name ||
+            (a.admin_user_id
+              ? `Staff ${a.admin_user_id.slice(0, 8)}`
+              : "System"),
           what: label(a.action_type),
           reason: a.reason ?? "",
         })),

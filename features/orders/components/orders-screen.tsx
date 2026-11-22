@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import {
+  api,
   dateTime,
   exportData,
   label,
@@ -18,6 +19,7 @@ import { DashCard } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
 import { OrderDetailPanel } from "./order-detail-panel";
 import { StatusPill } from "./order-status";
+import { RefundQueue } from "./refund-queue";
 
 type Summary = {
   total_count: number;
@@ -27,6 +29,7 @@ type Summary = {
 type AdminAction = {
   id: string;
   admin_user_id: string | null;
+  admin_name?: string | null;
   action_type: string;
   entity_type: string;
   entity_id: string;
@@ -43,7 +46,7 @@ const groups = [
   { group: "DELIVERED", name: "Delivered" },
   { group: "CANCELLED", name: "Cancelled" },
 ];
-const tabs = ["Order register", "Admin actions"] as const;
+const tabs = ["Order register", "Refunds", "Admin actions"] as const;
 type Tab = (typeof tabs)[number];
 
 export function OrdersScreen({ period, actions }: ScreenProps) {
@@ -53,14 +56,22 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
   const [method, setMethod] = useState("");
   const [business, setBusiness] = useState("");
   const [timing, setTiming] = useState("");
+  const [priority, setPriority] = useState("");
+  const [tipped, setTipped] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selected, setSelected] = useState<Order | null>(null);
+  // An order opened by its exact number, which can be older than the reporting period.
+  const [looked, setLooked] = useState<Order | null>(null);
+  const [number_, setNumber] = useState("");
+  const [finding, setFinding] = useState(false);
   const cursor = cursors.at(-1) || "";
   const filters = {
     q: search,
     payment_method_type: method,
     customer_type: business,
     payment_timing: timing,
+    is_priority: priority,
+    has_tip: tipped,
   };
   const reset = () => setCursors([""]);
 
@@ -74,7 +85,48 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
   const rows = orders.data?.[0];
   // Keep the side panel on a row from the current page; otherwise show the first one.
   const current =
-    rows?.items.find((o) => o.id === selected?.id) ?? rows?.items[0] ?? null;
+    looked ??
+    rows?.items.find((o) => o.id === selected?.id) ??
+    rows?.items[0] ??
+    null;
+
+  /** Exact lookup (no date window), then the register row so the usual detail panel opens. */
+  async function findByNumber() {
+    const wanted = number_.trim();
+    if (!wanted || finding) return;
+    setFinding(true);
+    try {
+      const ref = await api<{ id: string; order_number: string }>(
+        `/admin/orders/by-number/${encodeURIComponent(wanted)}`,
+      );
+      // The register only searches within a date range (at most a year), so use the order's own day.
+      const detail = await api<{ order: { created_at: string } }>(
+        `/admin/orders/${ref.id}`,
+      );
+      const created = new Date(detail.order.created_at).getTime();
+      const day = (offset: number) =>
+        new Date(created + offset * 86_400_000).toISOString().slice(0, 10);
+      const found = await api<Page<Order>>(
+        `/admin/order-register?${new URLSearchParams({ q: ref.order_number, from: day(-1), to: day(1), limit: "5" })}`,
+      );
+      const row = found.items.find((o) => o.id === ref.id);
+      if (!row)
+        throw new Error(`Found ${ref.order_number}, but could not load it.`);
+      setLooked(row);
+      setSelected(row);
+      setNumber("");
+    } catch (error) {
+      actions.notify(
+        error instanceof Error && /not found/i.test(error.message)
+          ? `No order numbered ${wanted}.`
+          : error instanceof Error
+            ? error.message
+            : "Could not look that order up.",
+      );
+    } finally {
+      setFinding(false);
+    }
+  }
 
   return (
     <div className="orders">
@@ -142,6 +194,39 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
 
           <div className="orders-body">
             <section className="dash-card orders-list">
+              {looked && (
+                <p className="drivers-hint">
+                  Showing {looked.order_number}.{" "}
+                  <button
+                    type="button"
+                    className="zones-link"
+                    onClick={() => setLooked(null)}
+                  >
+                    Back to the list
+                  </button>
+                </p>
+              )}
+              <form
+                className="orders-filters"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void findByNumber();
+                }}
+              >
+                <input
+                  aria-label="Open an order by its number"
+                  placeholder="Open an order by exact number, any date"
+                  value={number_}
+                  onChange={(e) => setNumber(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="dash-button"
+                  disabled={finding}
+                >
+                  {finding ? "Finding…" : "Open"}
+                </button>
+              </form>
               <div className="orders-filters">
                 <input
                   aria-label="Search orders"
@@ -191,6 +276,30 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                   <option value="PRE_DISPATCH">Pay before dispatch</option>
                   <option value="POST_DELIVERY">Pay after delivery</option>
                 </select>
+                <select
+                  aria-label="Priority"
+                  value={priority}
+                  onChange={(e) => {
+                    setPriority(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">Priority or normal</option>
+                  <option value="true">Priority only</option>
+                  <option value="false">Normal only</option>
+                </select>
+                <select
+                  aria-label="Tips"
+                  value={tipped}
+                  onChange={(e) => {
+                    setTipped(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">With or without tip</option>
+                  <option value="true">With a tip</option>
+                  <option value="false">No tip</option>
+                </select>
               </div>
 
               {!rows ? (
@@ -221,15 +330,26 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                             className={current?.id === o.id ? "selected" : ""}
                             aria-selected={current?.id === o.id}
                             tabIndex={0}
-                            onClick={() => setSelected(o)}
+                            onClick={() => {
+                              setLooked(null);
+                              setSelected(o);
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
+                                setLooked(null);
                                 setSelected(o);
                               }
                             }}
                           >
-                            <td className="orders-number">{o.order_number}</td>
+                            <td className="orders-number">
+                              {o.order_number}
+                              {o.is_priority && (
+                                <span className="order-pill live orders-flag">
+                                  Priority
+                                </span>
+                              )}
+                            </td>
                             <td>
                               <strong className="orders-customer">
                                 {o.customer.display_name}
@@ -255,6 +375,9 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                             <td className="orders-num">
                               {rupees(
                                 o.fare.final_amount ?? o.fare.quoted_amount,
+                              )}
+                              {Number(o.fare.tip_total) > 0 && (
+                                <small>+{rupees(o.fare.tip_total)} tip</small>
                               )}
                             </td>
                             <td>
@@ -296,6 +419,8 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
           </div>
         </>
       )}
+
+      {tab === "Refunds" && <RefundQueue actions={actions} />}
 
       {tab === "Admin actions" && (
         <AdminActions actions={actions} order={current} />
@@ -369,9 +494,10 @@ function AdminActions({
                 <td>{a.reason || "—"}</td>
                 <td>
                   <small>
-                    {a.admin_user_id
-                      ? `Staff ${a.admin_user_id.slice(0, 8)}`
-                      : "System"}
+                    {a.admin_name ||
+                      (a.admin_user_id
+                        ? `Staff ${a.admin_user_id.slice(0, 8)}`
+                        : "System")}
                   </small>
                 </td>
               </tr>

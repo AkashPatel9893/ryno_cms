@@ -56,8 +56,22 @@ client.interceptors.response.use(
       clearAdminSession();
       window.dispatchEvent(new CustomEvent("ryno:admin_unauthorized"));
     }
-    if (axios.isCancel(error)) return Promise.reject(error);
     const data = error.response?.data;
+    // A reset (or new) account must set its own password first. The change form needs the current
+    // (temporary) password, so sign out: signing in again leads straight to that form.
+    if (
+      error.response?.status === 403 &&
+      data?.code === "PASSWORD_CHANGE_REQUIRED" &&
+      typeof window !== "undefined"
+    ) {
+      clearAdminSession();
+      window.dispatchEvent(
+        new CustomEvent("ryno:admin_unauthorized", {
+          detail: { reason: "PASSWORD_CHANGE_REQUIRED" },
+        }),
+      );
+    }
+    if (axios.isCancel(error)) return Promise.reject(error);
     throw new RequestError(
       data?.message ||
         (error.response

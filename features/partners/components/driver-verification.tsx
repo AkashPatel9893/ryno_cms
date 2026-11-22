@@ -24,6 +24,10 @@ export type PendingDriver = {
   name: string;
   onboarding_status: string;
   submitted_at: string | null;
+  vehicle_type?: { id: string; code: string; name: string } | null;
+  digilocker_status?: "FETCHED" | "FAILED" | "NOT_TRIED";
+  documents_uploaded?: number;
+  documents_required?: number;
 };
 export type Document = {
   id: string;

@@ -79,6 +79,7 @@ export function DashboardScreen({ period, actions }: ScreenProps) {
   const topReason = [...c.items].sort((a, b) => b.count - a.count)[0];
   const openAlerts = alerts.items.filter((a) => a.status === "OPEN");
   const waiting = d.counts_by_group.UNASSIGNED ?? 0;
+  const sos = d.open_sos_count ?? 0;
 
   return (
     <div className="dash">
@@ -88,7 +89,11 @@ export function DashboardScreen({ period, actions }: ScreenProps) {
             label: "Delivered revenue",
             value: rupees(d.gross_fare_revenue),
             note: delivered
-              ? `${number(delivered)} delivered · avg fare ${rupees(revenue / delivered)}`
+              ? `${number(delivered)} delivered · avg fare ${rupees(revenue / delivered)}${
+                  d.revenue_by_customer_type
+                    ? ` · B2C ${rupees(d.revenue_by_customer_type.INDIVIDUAL ?? 0)} · B2B ${rupees(d.revenue_by_customer_type.BUSINESS ?? 0)}`
+                    : ""
+                }`
               : "No deliveries in this period",
           },
           {
@@ -135,9 +140,20 @@ export function DashboardScreen({ period, actions }: ScreenProps) {
 
         <DashCard
           title="Needs attention"
-          sub={`${openAlerts.length + (onboarding.length ? 1 : 0) + (verifications.length ? 1 : 0) + (waiting ? 1 : 0)} items`}
+          sub={`${openAlerts.length + (onboarding.length ? 1 : 0) + (verifications.length ? 1 : 0) + (waiting ? 1 : 0) + (sos ? 1 : 0)} items`}
         >
           <ul className="dash-attention">
+            {sos > 0 && (
+              <li>
+                <span className="dash-tag sos">SOS</span>
+                <span className="dash-attention-text">
+                  {number(sos)} open SOS {sos === 1 ? "report" : "reports"}
+                </span>
+                <Link href="/safety" className="dash-button">
+                  Open
+                </Link>
+              </li>
+            )}
             {waiting > 0 && (
               <li>
                 <span className="dash-tag dispatch">Dispatch</span>
@@ -214,7 +230,8 @@ export function DashboardScreen({ period, actions }: ScreenProps) {
                 </button>
               </li>
             ))}
-            {!waiting &&
+            {!sos &&
+              !waiting &&
               !onboarding.length &&
               !verifications.length &&
               !openAlerts.length && (

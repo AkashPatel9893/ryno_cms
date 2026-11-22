@@ -12,10 +12,6 @@ import {
 import { LoadState } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
-import {
-  driverName,
-  type Driver,
-} from "@/features/partners/components/driver-pills";
 import { AssignPanel } from "./assign-panel";
 
 type ActiveTrip = {
@@ -26,7 +22,24 @@ type ActiveTrip = {
   status: string;
   attempt_number: number;
   created_at: string;
+  driver_name?: string | null;
+  driver_number?: string | null;
+  order_number?: string | null;
+  pickup_label?: string | null;
+  drop_label?: string | null;
 };
+type LiveDriver = {
+  driver_id: string;
+  name: string;
+  vehicle_type_id: string;
+  status: "FREE" | "ON_DELIVERY";
+  current_trip_id: string | null;
+  position: { lat: number; lng: number } | null;
+  last_update_at: string | null;
+};
+type LiveDrivers = { items: LiveDriver[]; count: number; truncated: boolean };
+type Market = { id: string; name: string };
+type VehicleType = { id: string; display_name: string };
 
 /** Everything on this board re-reads every 15 seconds while it is open. */
 const REFRESH_MS = 15_000;
@@ -58,12 +71,14 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
     true,
     REFRESH_MS,
   );
-  const drivers = useApi<[Page<Driver>, Page<Driver>]>(
-    [
-      "/admin/drivers?availability=AVAILABLE&limit=100",
-      "/admin/drivers?availability=ASSIGNED&limit=100",
-    ],
-    true,
+  const meta = useApi<[Market[], VehicleType[]]>([
+    "/admin/markets",
+    "/admin/vehicle-types",
+  ]);
+  const market = meta.data?.[0][0];
+  const drivers = useApi<[LiveDrivers]>(
+    market ? [`/admin/live/drivers?market_id=${market.id}`] : [],
+    Boolean(market),
     REFRESH_MS,
   );
   const trips = useApi<[ActiveTrip[]]>(
@@ -77,13 +92,13 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
     a.created_at.localeCompare(b.created_at),
   );
   const current = queue.find((o) => o.id === selectedId) ?? queue[0] ?? null;
-  const free = drivers.data?.[0];
-  const busy = drivers.data?.[1];
-  const names = new Map(
-    [...(free?.items ?? []), ...(busy?.items ?? [])].map((d) => [
-      d.id,
-      driverName(d),
-    ]),
+  const online = drivers.data?.[0];
+  const freeCount = online?.items.filter((d) => d.status === "FREE").length;
+  const busyCount = online?.items.filter(
+    (d) => d.status === "ON_DELIVERY",
+  ).length;
+  const vehicleName = new Map(
+    (meta.data?.[1] ?? []).map((v) => [v.id, v.display_name]),
   );
   const updated = Math.max(
     waiting.updatedAt,
@@ -109,8 +124,8 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
       </div>
 
       <div className="orders-cards live-counts">
-        <Count name="Free drivers" tone="good" value={free?.total_count} />
-        <Count name="On delivery" tone="live" value={busy?.total_count} />
+        <Count name="Free drivers" tone="good" value={freeCount} />
+        <Count name="On delivery" tone="live" value={busyCount} />
         <Count
           name="Orders waiting"
           tone="wait"
@@ -149,12 +164,20 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
                     {trips.data[0].map((t) => (
                       <tr key={t.id}>
                         <td className="orders-number">
-                          {t.trip_number}
+                          {t.order_number ?? t.trip_number}
+                          {t.pickup_label && (
+                            <small>
+                              {t.pickup_label} → {t.drop_label}
+                            </small>
+                          )}
                           {t.attempt_number > 1 && (
                             <small>attempt {t.attempt_number}</small>
                           )}
                         </td>
-                        <td>{names.get(t.driver_id) ?? "—"}</td>
+                        <td>
+                          {t.driver_name ?? "—"}
+                          {t.driver_number && <small>{t.driver_number}</small>}
+                        </td>
                         <td>
                           <span className="order-pill live">
                             {label(t.status)}
@@ -169,13 +192,82 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
                             className="dash-button"
                             onClick={() =>
                               actions.inspect(
-                                `Trip ${t.trip_number}`,
+                                `Order ${t.order_number ?? t.trip_number}`,
                                 `/admin/orders/${t.order_id}`,
                               )
                             }
                           >
                             Open order
                           </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </DashCard>
+
+          <DashCard
+            title="Online drivers"
+            sub={
+              online
+                ? `${online.count} online${online.truncated ? " (showing the first ones)" : ""}${market ? ` in ${market.name}` : ""}`
+                : undefined
+            }
+          >
+            {!online ? (
+              <LoadState
+                error={drivers.error ?? meta.error}
+                retry={actions.refresh}
+              />
+            ) : online.items.length === 0 ? (
+              <p className="dash-empty">No drivers online right now.</p>
+            ) : (
+              <div className="orders-table-wrap">
+                <table className="dash-table">
+                  <thead>
+                    <tr>
+                      <th>Driver</th>
+                      <th>Vehicle</th>
+                      <th>Status</th>
+                      <th>Last location</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {online.items.map((d) => (
+                      <tr key={d.driver_id}>
+                        <td>
+                          <strong>{d.name}</strong>
+                        </td>
+                        <td>{vehicleName.get(d.vehicle_type_id) ?? "—"}</td>
+                        <td>
+                          <span
+                            className={
+                              "order-pill " +
+                              (d.status === "FREE" ? "good" : "live")
+                            }
+                          >
+                            {d.status === "FREE" ? "Free" : "On delivery"}
+                          </span>
+                        </td>
+                        <td className="orders-date">
+                          {d.position ? (
+                            <a
+                              className="zones-link"
+                              href={`https://www.google.com/maps?q=${d.position.lat},${d.position.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {d.position.lat.toFixed(4)},{" "}
+                              {d.position.lng.toFixed(4)}
+                            </a>
+                          ) : (
+                            "No fix yet"
+                          )}
+                          {d.last_update_at && (
+                            <small>{waited(d.last_update_at, now)} ago</small>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -241,12 +333,7 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
           </DashCard>
 
           {current && (
-            <AssignPanel
-              key={current.id}
-              order={current}
-              drivers={free?.items}
-              actions={actions}
-            />
+            <AssignPanel key={current.id} order={current} actions={actions} />
           )}
         </div>
       </div>

@@ -89,6 +89,18 @@ export function TicketPanel({
             {label(ticket.category)} · opened {dateTime(ticket.created_at)}
             {ticket.channel === "LIVE_CHAT" ? " · live chat" : ""}
           </p>
+          <p>
+            From{" "}
+            {ticket.requester?.name ||
+              ticket.created_by_name ||
+              ticket.requester?.phone_masked ||
+              "unknown requester"}
+            {ticket.requester ? ` (${label(ticket.requester.type)})` : ""}
+            {ticket.order_number ? ` · order ${ticket.order_number}` : ""}
+            {ticket.assigned_to_name
+              ? ` · assigned to ${ticket.assigned_to_name}`
+              : ""}
+          </p>
         </div>
         <div className="safety-banner-actions">
           <span

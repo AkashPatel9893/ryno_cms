@@ -24,6 +24,29 @@ type DriverMetric = Row & {
   period_delivered_count: number;
   period_fare_revenue: string | null;
 };
+type DispatchSla = {
+  median_seconds_to_assign: number | null;
+  p90_seconds_to_assign: number | null;
+  offer_acceptance_rate: string | null;
+  orders: number;
+  by_zone: {
+    zone_id: string | null;
+    zone_name: string | null;
+    median_seconds_to_assign: number | null;
+    p90_seconds_to_assign: number | null;
+    offer_acceptance_rate: string | null;
+    orders: number;
+  }[];
+};
+const secs = (v: number | null) =>
+  v == null
+    ? "—"
+    : v < 90
+      ? `${Math.round(v)}s`
+      : `${Math.floor(v / 60)}m ${String(Math.round(v % 60)).padStart(2, "0")}s`;
+const pct = (v: string | null) =>
+  v == null ? "—" : `${Math.round(Number(v) * 100)}%`;
+
 type Data = [
   Aggregate<{
     gross_fare_revenue: string;
@@ -76,6 +99,9 @@ export function AnalyticsScreen({ period, actions }: ScreenProps) {
       (name) => `/admin/analytics/${name}?${query(period, { limit: "7" })}`,
     ),
   );
+  const sla = useApi<[Aggregate<never> & DispatchSla]>([
+    `/admin/analytics/dispatch-sla?${query(period)}`,
+  ]);
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
   const [
@@ -133,6 +159,54 @@ export function AnalyticsScreen({ period, actions }: ScreenProps) {
           },
         ]}
       />
+
+      <DashCard
+        title="Dispatch speed"
+        sub="How fast orders get a driver, and how often drivers accept."
+      >
+        {!sla.data ? (
+          <LoadState error={sla.error} retry={actions.refresh} />
+        ) : sla.data[0].orders === 0 ? (
+          <p className="dash-empty">No dispatched orders in this period.</p>
+        ) : (
+          <>
+            <dl className="order-facts">
+              <dt>Median time to assign</dt>
+              <dd>{secs(sla.data[0].median_seconds_to_assign)}</dd>
+              <dt>Slowest 10% (p90)</dt>
+              <dd>{secs(sla.data[0].p90_seconds_to_assign)}</dd>
+              <dt>Offers accepted</dt>
+              <dd>{pct(sla.data[0].offer_acceptance_rate)}</dd>
+              <dt>Orders counted</dt>
+              <dd>{number(sla.data[0].orders)}</dd>
+            </dl>
+            {sla.data[0].by_zone.length > 0 && (
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Zone</th>
+                    <th>Orders</th>
+                    <th>Median</th>
+                    <th>p90</th>
+                    <th>Accepted</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sla.data[0].by_zone.map((z) => (
+                    <tr key={z.zone_id ?? "none"}>
+                      <td>{z.zone_name ?? "No zone"}</td>
+                      <td className="orders-num">{number(z.orders)}</td>
+                      <td>{secs(z.median_seconds_to_assign)}</td>
+                      <td>{secs(z.p90_seconds_to_assign)}</td>
+                      <td>{pct(z.offer_acceptance_rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </DashCard>
 
       <div className="dash-grid">
         <DashCard

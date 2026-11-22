@@ -22,56 +22,6 @@ export function clearAdminSession() {
   window.dispatchEvent(new Event("ryno:admin_session_cleared"));
 }
 
-export async function requestAdminOtp(phone: string): Promise<void> {
-  const res = await fetch("/api/v1/auth/otp/request", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phone, app_type: "ADMIN" }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as {
-      message?: string;
-      code?: string;
-    };
-    throw new RequestError(
-      err.message || "Could not request a code",
-      err.code || "OTP_REQUEST_FAILED",
-    );
-  }
-}
-
-export async function loginWithOtp(
-  phone: string,
-  code: string,
-): Promise<string> {
-  const res = await fetch("/api/v1/auth/otp/verify", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      phone,
-      code,
-      app_type: "ADMIN",
-      device: { device_uuid: "cms-web-client", platform: "WEB" },
-    }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as {
-      message?: string;
-      code?: string;
-    };
-    throw new RequestError(
-      err.message || "Failed to verify OTP",
-      err.code || "OTP_VERIFY_FAILED",
-    );
-  }
-  const data = await res.json();
-  const token = (data.access_token || data.data?.access_token) as string;
-  const refreshToken = (data.refresh_token || data.data?.refresh_token) as
-    string | undefined;
-  setAdminSession(token, refreshToken);
-  return token;
-}
-
 function readError(err: { message?: string; code?: string; detail?: unknown }) {
   const detail =
     err.detail && typeof err.detail === "object"
@@ -162,7 +112,6 @@ export async function changeAdminPassword(
   if (data && (data.access_token || data.data?.access_token)) storeTokens(data);
 }
 
-let autoLoginPromise: Promise<string | null> | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 
 export async function refreshAdminToken(
@@ -215,45 +164,7 @@ export async function refreshAdminToken(
   return refreshPromise;
 }
 
-/**
- * Dev convenience only: signs in as the seeded admin through the backend's dev OTP lookup. Off unless
- * NEXT_PUBLIC_CMS_DEV_AUTOLOGIN=true in a non-production build, so a normal run always asks for sign-in.
- */
-const DEV_AUTOLOGIN =
-  process.env.NODE_ENV !== "production" &&
-  process.env.NEXT_PUBLIC_CMS_DEV_AUTOLOGIN === "true";
-
+/** The stored admin token, if any. Admins sign in with email and password (phone OTP is disabled). */
 export async function ensureAdminToken(): Promise<string | null> {
-  const current = getAdminToken();
-  if (current) return current;
-  if (!DEV_AUTOLOGIN) return null;
-
-  if (autoLoginPromise) return autoLoginPromise;
-
-  autoLoginPromise = (async () => {
-    try {
-      const defaultPhone = "+919900000001";
-      await fetch("/api/v1/auth/otp/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: defaultPhone, app_type: "ADMIN" }),
-      });
-      const devOtpRes = await fetch(
-        `/api/v1/dev/otp?phone=${encodeURIComponent(defaultPhone)}`,
-      );
-      if (devOtpRes.ok) {
-        const { code } = await devOtpRes.json();
-        if (code) {
-          return await loginWithOtp(defaultPhone, code);
-        }
-      }
-    } catch {
-      // In production or when dev OTP is disabled, manual sign-in is required
-    } finally {
-      autoLoginPromise = null;
-    }
-    return null;
-  })();
-
-  return autoLoginPromise;
+  return getAdminToken();
 }

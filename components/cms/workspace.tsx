@@ -71,6 +71,7 @@ export default function Workspace({
     (state) => state.session,
   );
   const [toast, setToast] = useState("");
+  const [signInNotice, setSignInNotice] = useState("");
   const setMobile = (open: boolean) => dispatch(setMobileNavigationOpen(open));
   const [periods, setPeriods] = useState<ReturnType<typeof reportingPeriods>>(
     [],
@@ -168,7 +169,14 @@ export default function Workspace({
 
   useEffect(() => {
     // An expired or missing session returns to the full-page sign-in (no pop-up, nothing else shown).
-    const handleUnauthorized = () => {
+    const handleUnauthorized = (event: Event) => {
+      const reason = (event as CustomEvent<{ reason?: string } | null>).detail
+        ?.reason;
+      setSignInNotice(
+        reason === "PASSWORD_CHANGE_REQUIRED"
+          ? "Your password was reset. Sign in with the temporary password to set a new one."
+          : "",
+      );
       dispatch(setSignedIn(false));
       dispatch(setMobileNavigationOpen(false));
       setDialog(null);
@@ -237,7 +245,9 @@ export default function Workspace({
   if (!signedIn) {
     return (
       <LoginGate
+        notice={signInNotice}
         onSignedIn={() => {
+          setSignInNotice("");
           dispatch(setSignedIn(true));
           actions.refresh();
           setToast("Signed in successfully.");

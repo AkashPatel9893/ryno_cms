@@ -3,12 +3,14 @@ import { useState } from "react";
 import {
   api,
   dateTime,
+  download,
   label,
   rupees,
   useApi,
   type Actions,
   type Order,
 } from "@/lib/cms/client";
+import { attempt } from "@/components/cms/screen-utils";
 import { DashCard } from "@/components/cms/ops-ui";
 import {
   assignDriverDialog,
@@ -74,17 +76,19 @@ export function OrderDetailPanel({
   const state = useApi<[OrderDetail]>([`/admin/orders/${order.id}`]);
   const driver = useApi<[Driver]>(
     [`/admin/drivers/${order.assigned_driver_id}`],
-    Boolean(order.assigned_driver_id),
+    Boolean(order.assigned_driver_id) && !order.assigned_driver_name,
   );
   const detail = state.data?.[0];
   const d = driver.data?.[0];
   const driverName = !order.assigned_driver_id
     ? "Not assigned"
-    : d
-      ? [d.first_name, d.last_name].filter(Boolean).join(" ") ||
-        d.driver_number ||
-        "Assigned"
-      : "Loading…";
+    : order.assigned_driver_name
+      ? order.assigned_driver_name
+      : d
+        ? [d.first_name, d.last_name].filter(Boolean).join(" ") ||
+          d.driver_number ||
+          "Assigned"
+        : "Loading…";
   const terminal = ["DELIVERED", "CANCELLED", "FAILED"].includes(
     order.status_group,
   );
@@ -123,7 +127,20 @@ export function OrderDetailPanel({
           <dt>Driver</dt>
           <dd>{driverName}</dd>
           <dt>Fare</dt>
-          <dd>{rupees(order.fare.final_amount ?? order.fare.quoted_amount)}</dd>
+          <dd>
+            {rupees(order.fare.final_amount ?? order.fare.quoted_amount)}
+            {order.is_priority && (
+              <small>
+                Priority booking
+                {Number(order.fare.priority_amount) > 0
+                  ? ` · +${rupees(order.fare.priority_amount)} in base fare`
+                  : ""}
+              </small>
+            )}
+            {Number(order.fare.tip_total) > 0 && (
+              <small>Customer tip {rupees(order.fare.tip_total)}</small>
+            )}
+          </dd>
           <dt>Payment</dt>
           <dd>
             {paymentLabel(order)}
@@ -162,6 +179,28 @@ export function OrderDetailPanel({
               Cancel order
             </button>
           )}
+          {order.status_group === "DELIVERED" && (
+            <button
+              type="button"
+              className="dash-button"
+              onClick={() =>
+                attempt(actions, async () => {
+                  try {
+                    await download(
+                      `/admin/orders/${order.id}/invoice`,
+                      `invoice-${order.order_number}.pdf`,
+                    );
+                  } catch {
+                    throw new Error(
+                      "No invoice for this order yet. Try again in a minute.",
+                    );
+                  }
+                })
+              }
+            >
+              Invoice PDF
+            </button>
+          )}
           <button type="button" className="dash-button" onClick={onAudit}>
             Audit
           </button>
@@ -193,6 +232,7 @@ export function OrderDetailPanel({
           key={refundable.id}
           payment={refundable}
           actions={actions}
+          orderId={order.id}
           orderNumber={order.order_number}
         />
       )}
@@ -214,10 +254,12 @@ function paymentLabel(order: Order) {
 function RefundCard({
   payment,
   actions,
+  orderId,
   orderNumber,
 }: {
   payment: PaymentRow;
   actions: Actions;
+  orderId: string;
   orderNumber: string;
 }) {
   const left = Number(payment.amount) - Number(payment.refunded_amount);
@@ -289,7 +331,10 @@ function RefundCard({
           setBusy(true);
           setError("");
           try {
-            await api(`/payments/${payment.id}/refunds`, {
+            const res = await api<{
+              approval_required: boolean;
+              your_limit: string | null;
+            }>(`/admin/orders/${orderId}/refunds`, {
               method: "POST",
               headers: { "Idempotency-Key": key },
               body: JSON.stringify({
@@ -300,7 +345,9 @@ function RefundCard({
             setKey(crypto.randomUUID());
             actions.refresh();
             actions.notify(
-              `Refund of ${rupees(value)} requested for ${orderNumber}.`,
+              res.approval_required
+                ? `${rupees(value)} is above your limit${res.your_limit ? ` of ${rupees(res.your_limit)}` : ""}. Sent for approval (Orders → Refunds).`
+                : `Refund of ${rupees(value)} requested for ${orderNumber}.`,
             );
           } catch (e) {
             setError(e instanceof Error ? e.message : "Refund failed.");

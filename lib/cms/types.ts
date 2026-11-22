@@ -7,6 +7,7 @@ export type Order = {
   market_id: string;
   status: string;
   status_group: string;
+  is_priority?: boolean;
   created_at: string;
   completed_at: string | null;
   customer: {
@@ -23,6 +24,8 @@ export type Order = {
     quoted_amount: string;
     final_amount: string | null;
     currency: string;
+    priority_amount?: string | null;
+    tip_total?: string | null;
   };
   payment: {
     payment_id: string;
@@ -34,6 +37,7 @@ export type Order = {
     refunded_amount: string;
   };
   assigned_driver_id: string | null;
+  assigned_driver_name?: string | null;
 };
 
 export type Page<T> = {
@@ -67,6 +71,8 @@ export type Dashboard = {
   counts_by_group: Record<string, number>;
   today_counts_by_group: Record<string, number>;
   bookings_by_customer_type: Record<string, number>;
+  revenue_by_customer_type?: Record<string, string | null>;
+  today_revenue_by_customer_type?: Record<string, string | null>;
   revenue_series: Point[];
   rides_by_customer_type_and_group: {
     status_group: string;
@@ -74,6 +80,7 @@ export type Dashboard = {
     business_count: number;
   }[];
   open_web_enquiries_count: number;
+  open_sos_count?: number;
 };
 export type FormField = {
   name: string;

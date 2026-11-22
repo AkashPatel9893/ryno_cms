@@ -4,6 +4,7 @@ import { dateTime, label, useApi, type Page } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
+import { RolePermissions, StaffDirectory } from "./staff-admin";
 
 type Workspace = {
   user: {
@@ -18,6 +19,7 @@ type Workspace = {
 type Action = {
   id: string;
   admin_user_id: string | null;
+  admin_name?: string | null;
   action_type: string;
   entity_type: string;
   reason: string | null;
@@ -120,13 +122,28 @@ export function StaffScreen({ actions }: ScreenProps) {
   const recent = feed.items
     .filter((a) => a.admin_user_id === current)
     .slice(0, 8);
+  const names = new Map(
+    feed.items.flatMap((a) =>
+      a.admin_user_id && a.admin_name
+        ? ([[a.admin_user_id, a.admin_name]] as [string, string][])
+        : [],
+    ),
+  );
   const who = (id: string) =>
     id === me.user.id
       ? `You (${me.user.name || "admin"})`
-      : `Staff ${id.slice(0, 8)}`;
+      : (names.get(id) ?? `Staff ${id.slice(0, 8)}`);
+
+  const canManage = me.permissions.includes("staff.manage");
 
   return (
     <div className="orders">
+      {canManage && (
+        <>
+          <StaffDirectory actions={actions} />
+          <RolePermissions actions={actions} />
+        </>
+      )}
       <div className="pricing-body">
         <DashCard
           title="Staff activity"
@@ -214,10 +231,7 @@ export function StaffScreen({ actions }: ScreenProps) {
         </div>
       </div>
 
-      <DashCard
-        title="What your role can do"
-        sub="Read from your permissions. Roles are set in the backend today."
-      >
+      <DashCard title="What your role can do" sub="Read from your permissions.">
         <div className="orders-table-wrap">
           <table className="dash-table">
             <thead>

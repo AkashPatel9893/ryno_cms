@@ -263,6 +263,7 @@ function BusinessAccounts({ actions }: { actions: Actions }) {
                 <th>Company</th>
                 <th>Code</th>
                 <th>Billing</th>
+                <th>Credit</th>
                 <th>Status</th>
                 <th>Since</th>
                 <th />
@@ -280,7 +281,18 @@ function BusinessAccounts({ actions }: { actions: Actions }) {
                       {String(a.account_code)}
                     </code>
                   </td>
-                  <td>{terms(String(a.payment_terms))}</td>
+                  <td>
+                    {terms(String(a.payment_terms))}
+                    {a.gstin ? <small>GSTIN {String(a.gstin)}</small> : null}
+                  </td>
+                  <td>
+                    {a.credit_limit == null ? "—" : rupees(a.credit_limit)}
+                    <small>
+                      {a.credit_used == null
+                        ? "Used: n/a until postpaid"
+                        : `Used ${rupees(a.credit_used)}`}
+                    </small>
+                  </td>
                   <td>
                     <span
                       className={
