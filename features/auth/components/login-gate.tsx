@@ -10,51 +10,39 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { loginWithOtp, requestAdminOtp } from "@/lib/cms/auth";
+import {
+  changeAdminPassword,
+  clearAdminSession,
+  loginWithPassword,
+} from "@/lib/cms/auth";
 
-const phoneSchema = z.object({
-  phone: z.string().regex(/^\d{10}$/, "Enter the 10-digit admin phone number."),
-  code: z.string(),
+const signInSchema = z.object({
+  email: z.string().trim().email("Enter your work email."),
+  password: z.string().min(1, "Enter your password."),
 });
-const verificationSchema = phoneSchema.extend({
-  code: z.string().trim().min(1, "Enter the code you received."),
-});
-type SignInValues = z.infer<typeof phoneSchema>;
+type SignInValues = z.infer<typeof signInSchema>;
 
-export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
-  const [sent, setSent] = useState(false);
-  const [serverError, setServerError] = useState("");
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    clearErrors,
-    formState: { errors, isSubmitting },
-  } = useForm<SignInValues>({
-    resolver: zodResolver(sent ? verificationSchema : phoneSchema),
-    defaultValues: { phone: "", code: "" },
+const changeSchema = z
+  .object({
+    newPassword: z.string().min(10, "Use at least 10 characters."),
+    confirm: z.string(),
+  })
+  .refine((v) => v.newPassword === v.confirm, {
+    path: ["confirm"],
+    message: "The passwords don't match.",
   });
+type ChangeValues = z.infer<typeof changeSchema>;
 
-  async function submit({ phone, code }: SignInValues) {
-    setServerError("");
-    try {
-      if (!sent) {
-        await requestAdminOtp(`+91${phone}`);
-        setSent(true);
-      } else {
-        await loginWithOtp(`+91${phone}`, code.trim());
-        onSignedIn();
-      }
-    } catch (error) {
-      setServerError(
-        error instanceof Error
-          ? error.message
-          : sent
-            ? "Sign in failed."
-            : "Could not send the code.",
-      );
-    }
-  }
+/**
+ * Admin sign-in with email and password. New and reset accounts get a temporary password, which
+ * must be changed before anything else works (the backend answers PASSWORD_CHANGE_REQUIRED).
+ */
+export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
+  // Kept only in memory, to send as the current password when it must be changed.
+  const [temporary, setTemporary] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
 
   return (
     <div className="login-gate">
@@ -72,101 +60,27 @@ export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
             <span>Operations workspace</span>
           </div>
           <div className="login-form-wrap">
-            <div className="login-intro">
-              <span className="login-intro-icon">
-                <ShieldCheck size={20} strokeWidth={1.7} aria-hidden="true" />
-              </span>
-              <span className="login-eyebrow">RYNO OPERATIONS</span>
-              <h1 id="login-title">Sign in</h1>
-              <p>
-                {sent
-                  ? "Enter the one-time code sent to your phone."
-                  : "Welcome back. Enter your admin phone number to continue."}
-              </p>
-            </div>
-            <form
-              className="login-card"
-              method="post"
-              onSubmit={handleSubmit(submit)}
-              noValidate
-            >
-              <label>
-                Admin phone number
-                <span className="phone-field">
-                  <span className="phone-prefix">+91</span>
-                  <Input
-                    type="tel"
-                    inputMode="numeric"
-                    autoComplete="tel-national"
-                    placeholder="Enter your phone number"
-                    maxLength={10}
-                    {...register("phone")}
-                    onChange={(event) =>
-                      setValue(
-                        "phone",
-                        event.target.value.replace(/\D/g, "").slice(0, 10),
-                      )
-                    }
-                    readOnly={sent}
-                    aria-invalid={!!errors.phone}
-                    aria-describedby={errors.phone ? "phone-error" : undefined}
-                  />
-                </span>
-              </label>
-              {errors.phone && (
-                <div id="phone-error" className="inline-error" role="alert">
-                  {errors.phone.message}
-                </div>
-              )}
-              {sent && (
-                <label>
-                  One-time code
-                  <Input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="6-digit code"
-                    {...register("code")}
-                    autoFocus
-                    aria-invalid={!!errors.code}
-                    aria-describedby={errors.code ? "code-error" : undefined}
-                  />
-                </label>
-              )}
-              {errors.code && (
-                <div id="code-error" className="inline-error" role="alert">
-                  {errors.code.message}
-                </div>
-              )}
-              {serverError && (
-                <div className="inline-error" role="alert">
-                  {serverError}
-                </div>
-              )}
-              <Button
-                type="submit"
-                className="login-submit"
-                disabled={isSubmitting}
-              >
-                {isSubmitting && <Spinner />}
-                {isSubmitting ? "Please wait…" : sent ? "Sign in" : "Send code"}
-                {!isSubmitting && <ArrowRight size={17} aria-hidden="true" />}
-              </Button>
-              {sent && (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => {
-                    setSent(false);
-                    setValue("code", "");
-                    clearErrors();
-                    setServerError("");
-                  }}
-                >
-                  Use a different number
-                </button>
-              )}
-            </form>
+            {temporary ? (
+              <ChangePasswordForm
+                email={temporary.email}
+                currentPassword={temporary.password}
+                onDone={() => {
+                  setTemporary(null);
+                  onSignedIn();
+                }}
+                onCancel={() => {
+                  clearAdminSession();
+                  setTemporary(null);
+                }}
+              />
+            ) : (
+              <SignInForm
+                onSignedIn={onSignedIn}
+                onMustChange={(email, password) =>
+                  setTemporary({ email, password })
+                }
+              />
+            )}
             <p className="login-access-note">
               <ShieldCheck size={15} aria-hidden="true" /> For authorized Ryno
               team members
@@ -179,5 +93,208 @@ export function LoginGate({ onSignedIn }: { onSignedIn: () => void }) {
         </section>
       </div>
     </div>
+  );
+}
+
+function Intro({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="login-intro">
+      <span className="login-intro-icon">
+        <ShieldCheck size={20} strokeWidth={1.7} aria-hidden="true" />
+      </span>
+      <span className="login-eyebrow">RYNO OPERATIONS</span>
+      <h1 id="login-title">{title}</h1>
+      <p>{text}</p>
+    </div>
+  );
+}
+
+function SignInForm({
+  onSignedIn,
+  onMustChange,
+}: {
+  onSignedIn: () => void;
+  onMustChange: (email: string, password: string) => void;
+}) {
+  const [serverError, setServerError] = useState("");
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<SignInValues>({
+    resolver: zodResolver(signInSchema),
+    defaultValues: { email: "", password: "" },
+  });
+
+  async function submit({ email, password }: SignInValues) {
+    setServerError("");
+    try {
+      const { mustChangePassword } = await loginWithPassword(
+        email.trim(),
+        password,
+      );
+      if (mustChangePassword) onMustChange(email.trim(), password);
+      else onSignedIn();
+    } catch (error) {
+      setServerError(
+        error instanceof Error ? error.message : "Sign in failed.",
+      );
+    }
+  }
+
+  return (
+    <>
+      <Intro
+        title="Sign in"
+        text="Welcome back. Sign in with your work email and password."
+      />
+      <form
+        className="login-card"
+        method="post"
+        onSubmit={handleSubmit(submit)}
+        noValidate
+      >
+        <label>
+          Work email
+          <Input
+            type="email"
+            autoComplete="username"
+            placeholder="name@company.com"
+            {...register("email")}
+            aria-invalid={!!errors.email}
+            aria-describedby={errors.email ? "email-error" : undefined}
+          />
+        </label>
+        {errors.email && (
+          <div id="email-error" className="inline-error" role="alert">
+            {errors.email.message}
+          </div>
+        )}
+        <label>
+          Password
+          <Input
+            type="password"
+            autoComplete="current-password"
+            placeholder="Your password"
+            {...register("password")}
+            aria-invalid={!!errors.password}
+            aria-describedby={errors.password ? "password-error" : undefined}
+          />
+        </label>
+        {errors.password && (
+          <div id="password-error" className="inline-error" role="alert">
+            {errors.password.message}
+          </div>
+        )}
+        {serverError && (
+          <div className="inline-error" role="alert">
+            {serverError}
+          </div>
+        )}
+        <Button type="submit" className="login-submit" disabled={isSubmitting}>
+          {isSubmitting && <Spinner />}
+          {isSubmitting ? "Please wait…" : "Sign in"}
+          {!isSubmitting && <ArrowRight size={17} aria-hidden="true" />}
+        </Button>
+      </form>
+    </>
+  );
+}
+
+function ChangePasswordForm({
+  email,
+  currentPassword,
+  onDone,
+  onCancel,
+}: {
+  email: string;
+  currentPassword: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const [serverError, setServerError] = useState("");
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ChangeValues>({
+    resolver: zodResolver(changeSchema),
+    defaultValues: { newPassword: "", confirm: "" },
+  });
+
+  async function submit({ newPassword }: ChangeValues) {
+    setServerError("");
+    try {
+      await changeAdminPassword(currentPassword, newPassword);
+      onDone();
+    } catch (error) {
+      setServerError(
+        error instanceof Error
+          ? error.message
+          : "Could not change the password.",
+      );
+    }
+  }
+
+  return (
+    <>
+      <Intro
+        title="Set a new password"
+        text={`You signed in with a temporary password. Choose your own to continue (${email}).`}
+      />
+      <form
+        className="login-card"
+        method="post"
+        onSubmit={handleSubmit(submit)}
+        noValidate
+      >
+        <label>
+          New password
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder="At least 10 characters"
+            {...register("newPassword")}
+            autoFocus
+            aria-invalid={!!errors.newPassword}
+            aria-describedby={errors.newPassword ? "new-error" : undefined}
+          />
+        </label>
+        {errors.newPassword && (
+          <div id="new-error" className="inline-error" role="alert">
+            {errors.newPassword.message}
+          </div>
+        )}
+        <label>
+          Confirm new password
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder="Type it again"
+            {...register("confirm")}
+            aria-invalid={!!errors.confirm}
+            aria-describedby={errors.confirm ? "confirm-error" : undefined}
+          />
+        </label>
+        {errors.confirm && (
+          <div id="confirm-error" className="inline-error" role="alert">
+            {errors.confirm.message}
+          </div>
+        )}
+        {serverError && (
+          <div className="inline-error" role="alert">
+            {serverError}
+          </div>
+        )}
+        <Button type="submit" className="login-submit" disabled={isSubmitting}>
+          {isSubmitting && <Spinner />}
+          {isSubmitting ? "Please wait…" : "Save and continue"}
+          {!isSubmitting && <ArrowRight size={17} aria-hidden="true" />}
+        </Button>
+        <button type="button" className="text-button" onClick={onCancel}>
+          Back to sign in
+        </button>
+      </form>
+    </>
   );
 }

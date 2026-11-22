@@ -72,6 +72,96 @@ export async function loginWithOtp(
   return token;
 }
 
+function readError(err: { message?: string; code?: string; detail?: unknown }) {
+  const detail =
+    err.detail && typeof err.detail === "object"
+      ? (err.detail as { message?: string; code?: string })
+      : null;
+  return {
+    message:
+      err.message ||
+      detail?.message ||
+      (typeof err.detail === "string" ? err.detail : ""),
+    code: err.code || detail?.code || "",
+  };
+}
+
+const LOGIN_MESSAGES: Record<string, string> = {
+  INVALID_CREDENTIALS: "Wrong email or password.",
+  ACCOUNT_LOCKED: "Too many wrong tries. The account is locked for 15 minutes.",
+  LOGIN_RATE_LIMITED: "Too many sign-in attempts. Please wait a few minutes.",
+};
+
+const PASSWORD_MESSAGES: Record<string, string> = {
+  PASSWORD_TOO_SHORT: "Use at least 10 characters.",
+  PASSWORD_TOO_LONG: "That password is too long.",
+  PASSWORD_SAME_AS_EMAIL: "The password can't be your email.",
+  PASSWORD_TOO_COMMON: "That password is too common. Choose another.",
+  PASSWORD_UNCHANGED:
+    "The new password must be different from the current one.",
+  CURRENT_PASSWORD_INCORRECT: "The current password is wrong.",
+};
+
+function storeTokens(data: Record<string, unknown>) {
+  const body = (data.data as Record<string, unknown> | undefined) ?? data;
+  const token = body.access_token as string;
+  const refreshToken = body.refresh_token as string | undefined;
+  setAdminSession(token, refreshToken);
+  return body;
+}
+
+/** Email + password sign-in. Resolves with whether the password must be changed first. */
+export async function loginWithPassword(
+  email: string,
+  password: string,
+): Promise<{ mustChangePassword: boolean }> {
+  const res = await fetch("/api/v1/auth/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password,
+      device: { device_uuid: "cms-web-client", platform: "WEB" },
+    }),
+  });
+  if (!res.ok) {
+    const { message, code } = readError(await res.json().catch(() => ({})));
+    throw new RequestError(
+      LOGIN_MESSAGES[code] || message || "Sign in failed.",
+      code || "LOGIN_FAILED",
+    );
+  }
+  const body = storeTokens(await res.json());
+  return { mustChangePassword: Boolean(body.must_change_password) };
+}
+
+/** Changes the signed-in admin's password; other sessions are signed out and new tokens returned. */
+export async function changeAdminPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const res = await fetch("/api/v1/auth/admin/change-password", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${getAdminToken() ?? ""}`,
+    },
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+  if (!res.ok) {
+    const { message, code } = readError(await res.json().catch(() => ({})));
+    throw new RequestError(
+      PASSWORD_MESSAGES[code] || message || "Could not change the password.",
+      code || "PASSWORD_CHANGE_FAILED",
+    );
+  }
+  const data = await res.json().catch(() => null);
+  if (data && (data.access_token || data.data?.access_token)) storeTokens(data);
+}
+
 let autoLoginPromise: Promise<string | null> | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 
