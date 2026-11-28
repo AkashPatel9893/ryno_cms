@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { useIsFetching } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import {
   label,
@@ -103,6 +104,8 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
     trips.updatedAt,
   );
   const ago = updated ? Math.floor((now - updated) / 1000) : null;
+  // Shows the button is working: a refresh takes a few seconds and the board only changes after it.
+  const refreshing = useIsFetching({ queryKey: ["cms"] }) > 0;
 
   return (
     <div className="orders">
@@ -115,8 +118,15 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
           type="button"
           className="dash-button live-refresh"
           onClick={actions.refresh}
+          disabled={refreshing}
+          aria-busy={refreshing}
         >
-          <RefreshCw size={13} aria-hidden="true" /> Refresh
+          <RefreshCw
+            size={13}
+            aria-hidden="true"
+            className={refreshing ? "motion-safe:animate-spin" : undefined}
+          />{" "}
+          {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 

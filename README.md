@@ -65,6 +65,8 @@ Every admin API in the live spec has a screen, except these, on purpose:
   Dashboard are worked out in the browser from driver positions and zone shapes
   (`features/live-map/geo.ts`).
 - Safety's "Open on live map" opens `/live-map?sos=<id>`, which centres on that SOS.
+- The board re-reads every minute. Refresh reloads it at once and shows "Refreshing…" until the
+  new data is in (a few seconds).
 - The CMS calls no Google APIs, so there is no key and no cost. Safety's "Open in Google Maps" is
   a plain link.
 
