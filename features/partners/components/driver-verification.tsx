@@ -1,6 +1,13 @@
 "use client";
 
-import { dateTime, label, post, useApi, type Actions } from "@/lib/cms/client";
+import {
+  api,
+  dateTime,
+  label,
+  post,
+  useApi,
+  type Actions,
+} from "@/lib/cms/client";
 import { RequestError } from "@/lib/cms/error";
 import {
   Badge,
@@ -33,6 +40,8 @@ export type PendingDriver = {
 export type Document = {
   id: string;
   document_type: string;
+  /** Set on vehicle documents. */
+  vehicle_id?: string;
   identifier_masked: string | null;
   expiry_date: string | null;
   verification_status: string;
@@ -146,6 +155,52 @@ export function reviewDecision(
       });
       actions.refresh();
       actions.notify("Verification decision saved.");
+    },
+  });
+}
+
+/** Document types with no expiry date; the backend refuses a correction for them. */
+const NO_EXPIRY = ["PAN", "AADHAAR", "SELFIE", "RC", "BANK_ACCOUNT", "BANK"];
+
+export function hasExpiry(item: Verification) {
+  return !NO_EXPIRY.some((t) =>
+    item.verification_type.toUpperCase().includes(t),
+  );
+}
+
+/** Corrects a misread expiry date on a pending document, before approving or rejecting it. */
+export function correctExpiry(actions: Actions, item: Verification) {
+  actions.dialog({
+    title: `Fix expiry date · ${label(item.verification_type)}`,
+    body: (
+      <p className="muted">
+        Use this when the date was read wrong. Then approve or reject as usual.
+        A past date marks the document as expired.
+      </p>
+    ),
+    fields: [
+      {
+        name: "expiry_date",
+        label: "Correct expiry date",
+        type: "date",
+        required: true,
+      },
+      { name: "reason", label: "Reason", required: true },
+    ],
+    submitLabel: "Save date",
+    submit: async (form) => {
+      const reason = String(form.get("reason") || "").trim();
+      if (reason.length < 3)
+        throw new Error("Write a reason (3 characters or more).");
+      await api(`/admin/verifications/${item.verification_id}/expiry`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          expiry_date: String(form.get("expiry_date")),
+          reason,
+        }),
+      });
+      actions.refresh();
+      actions.notify("Expiry date saved.");
     },
   });
 }
@@ -339,7 +394,13 @@ export function DriverReviewPanel({
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
   const [review, queue] = state.data;
-  const vehicleIds = new Set(review.vehicles.map((vehicle) => vehicle.id));
+  // Assigned vehicles, plus a fleet owner's vehicles that have no driver yet (known from their documents).
+  const vehicleIds = new Set([
+    ...review.vehicles.map((vehicle) => vehicle.id),
+    ...review.vehicle_documents.flatMap((document) =>
+      document.vehicle_id ? [document.vehicle_id] : [],
+    ),
+  ]);
   const pending = queue.filter((item) =>
     item.subject === "DRIVER"
       ? item.subject_id === driverId
@@ -463,6 +524,11 @@ export function DriverReviewPanel({
             >
               Request resubmission
             </TextButton>
+            {hasExpiry(item) && (
+              <TextButton onClick={() => correctExpiry(actions, item)}>
+                Fix expiry
+              </TextButton>
+            )}
           </div>,
         ])}
         empty="No pending manual verifications for this driver or their vehicles."

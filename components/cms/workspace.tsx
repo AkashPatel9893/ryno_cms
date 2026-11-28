@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Menu, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   api,
   clearAdminSession,
@@ -15,27 +16,12 @@ import {
   type Page,
   type Row,
 } from "@/lib/cms/client";
-import { DashboardScreen } from "@/features/dashboard/components/dashboard-screen";
-import { OrdersScreen } from "@/features/orders/components/orders-screen";
-import { CustomersScreen } from "@/features/customers/components/customers-screen";
-import { DriversScreen } from "@/features/partners/components/drivers-screen";
-import { SafetyScreen } from "@/features/safety/components/safety-screen";
-import { LiveMapScreen } from "@/features/live-map/components/live-map-screen";
-import { PricingScreen } from "@/features/pricing/components/pricing-screen";
-import { ZonesScreen } from "@/features/zones/components/zones-screen";
-import { StaffScreen } from "@/features/staff/components/staff-screen";
-import { PaymentsReportsScreen } from "@/features/payments/components/payments-reports-screen";
-import { DriverVerificationScreen } from "@/features/partners/components/driver-verification-screen";
-import { AnalyticsScreen } from "@/features/analytics/components/analytics-screen";
-import { MarketingScreen } from "@/features/marketing/components/marketing-screen";
-import { DataScreen } from "@/features/data/components/data-screen";
-import { SupportScreen } from "@/features/support/components/support-screen";
 import { PeriodControl } from "@/components/cms/period-control";
 import { AccountMenu } from "@/components/cms/account-menu";
 import { AlertsPopover } from "@/components/cms/alerts-popover";
 import { BackendHealth } from "@/components/cms/backend-health";
+import { CommandSearch } from "@/components/cms/command-search";
 import { Modal } from "@/components/cms/modal";
-import { LoginGate } from "@/features/auth/components/login-gate";
 import { Sidebar } from "@/components/cms/sidebar";
 import {
   descriptions,
@@ -52,6 +38,136 @@ import {
 import { setSignedIn } from "@/lib/store/session-slice";
 import { RecordDetail } from "@/components/cms/ui";
 import { Spinner } from "@/components/ui/spinner";
+import { PageSkeleton } from "@/components/cms/loading-state";
+
+/**
+ * Each screen is its own chunk, loaded when it is opened, so the first page does not download
+ * every screen (and the map library) up front.
+ */
+const loading = () => <ScreenLoading />;
+// Signed-in staff never need the sign-in form (and its form checks), so it loads on its own too.
+const LoginGate = dynamic(
+  () =>
+    import("@/features/auth/components/login-gate").then((m) => m.LoginGate),
+  { loading },
+);
+const DashboardScreen = dynamic(
+  () =>
+    import("@/features/dashboard/components/dashboard-screen").then(
+      (m) => m.DashboardScreen,
+    ),
+  { loading },
+);
+const OrdersScreen = dynamic(
+  () =>
+    import("@/features/orders/components/orders-screen").then(
+      (m) => m.OrdersScreen,
+    ),
+  { loading },
+);
+const CustomersScreen = dynamic(
+  () =>
+    import("@/features/customers/components/customers-screen").then(
+      (m) => m.CustomersScreen,
+    ),
+  { loading },
+);
+const DriversScreen = dynamic(
+  () =>
+    import("@/features/partners/components/drivers-screen").then(
+      (m) => m.DriversScreen,
+    ),
+  { loading },
+);
+const SafetyScreen = dynamic(
+  () =>
+    import("@/features/safety/components/safety-screen").then(
+      (m) => m.SafetyScreen,
+    ),
+  { loading },
+);
+const LiveMapScreen = dynamic(
+  () =>
+    import("@/features/live-map/components/live-map-screen").then(
+      (m) => m.LiveMapScreen,
+    ),
+  { loading },
+);
+const PricingScreen = dynamic(
+  () =>
+    import("@/features/pricing/components/pricing-screen").then(
+      (m) => m.PricingScreen,
+    ),
+  { loading },
+);
+const ZonesScreen = dynamic(
+  () =>
+    import("@/features/zones/components/zones-screen").then(
+      (m) => m.ZonesScreen,
+    ),
+  { loading },
+);
+const StaffScreen = dynamic(
+  () =>
+    import("@/features/staff/components/staff-screen").then(
+      (m) => m.StaffScreen,
+    ),
+  { loading },
+);
+const PaymentsReportsScreen = dynamic(
+  () =>
+    import("@/features/payments/components/payments-reports-screen").then(
+      (m) => m.PaymentsReportsScreen,
+    ),
+  { loading },
+);
+const DriverVerificationScreen = dynamic(
+  () =>
+    import("@/features/partners/components/driver-verification-screen").then(
+      (m) => m.DriverVerificationScreen,
+    ),
+  { loading },
+);
+const AnalyticsScreen = dynamic(
+  () =>
+    import("@/features/analytics/components/analytics-screen").then(
+      (m) => m.AnalyticsScreen,
+    ),
+  { loading },
+);
+const MarketingScreen = dynamic(
+  () =>
+    import("@/features/marketing/components/marketing-screen").then(
+      (m) => m.MarketingScreen,
+    ),
+  { loading },
+);
+const DataScreen = dynamic(
+  () =>
+    import("@/features/data/components/data-screen").then((m) => m.DataScreen),
+  { loading },
+);
+const SupportScreen = dynamic(
+  () =>
+    import("@/features/support/components/support-screen").then(
+      (m) => m.SupportScreen,
+    ),
+  { loading },
+);
+const IncentivesScreen = dynamic(
+  () =>
+    import("@/features/incentives/components/incentives-screen").then(
+      (m) => m.IncentivesScreen,
+    ),
+  { loading },
+);
+const SettingsScreen = dynamic(
+  () =>
+    import("@/features/settings/components/settings-screen").then(
+      (m) => m.SettingsScreen,
+    ),
+  { loading },
+);
 
 export default function Workspace({
   section = "Dashboard",
@@ -223,6 +339,10 @@ export default function Workspace({
       <SafetyScreen {...{ period, actions }} />
     ) : section === "Support" ? (
       <SupportScreen {...{ period, actions }} />
+    ) : section === "Incentives" ? (
+      <IncentivesScreen {...{ period, actions }} />
+    ) : section === "Settings" ? (
+      <SettingsScreen {...{ period, actions }} />
     ) : null;
   if (!sessionChecked) {
     return (
@@ -282,6 +402,7 @@ export default function Workspace({
             <strong>{sectionLabel}</strong>
           </div>
           <div className="header-right">
+            <CommandSearch />
             <span className="updated">
               Server Time ·{" "}
               {context.data
@@ -372,4 +493,8 @@ export default function Workspace({
       )}
     </div>
   );
+}
+
+function ScreenLoading() {
+  return <PageSkeleton />;
 }

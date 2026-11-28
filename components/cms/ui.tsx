@@ -208,7 +208,6 @@ export function Pager({
   );
 }
 export { LoadState } from "@/components/cms/loading-state";
-export { Chart } from "@/components/cms/revenue-chart";
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 function detailValue(key: string, value: unknown): React.ReactNode {
   if (value === null) return <span className="muted">—</span>;

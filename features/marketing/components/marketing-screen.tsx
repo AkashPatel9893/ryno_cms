@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import {
   api,
+  dateTime,
   label,
   number,
   post,
@@ -14,7 +15,7 @@ import {
   type Page,
   type Row,
 } from "@/lib/cms/client";
-import { LoadState } from "@/components/cms/ui";
+import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard, KpiRow } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
 import { campaignDialog, uploadCreativeAsset } from "./marketing-dialogs";
@@ -43,7 +44,7 @@ type Summary = Aggregate<{
   coupon_redemptions: number;
 }>;
 
-const tabs = ["Coupons", "Campaigns", "Creative library"] as const;
+const tabs = ["Coupons", "Campaigns", "Creative library", "Referrals"] as const;
 type Tab = (typeof tabs)[number];
 
 export function MarketingScreen({ period, actions }: ScreenProps) {
@@ -95,6 +96,7 @@ export function MarketingScreen({ period, actions }: ScreenProps) {
         <Campaigns actions={actions} asOf={summary.data?.[0].as_of} />
       )}
       {tab === "Creative library" && <Creatives actions={actions} />}
+      {tab === "Referrals" && <Referrals actions={actions} />}
     </div>
   );
 }
@@ -566,5 +568,137 @@ function Creatives({ actions }: { actions: Actions }) {
         </ul>
       )}
     </DashCard>
+  );
+}
+
+type Referral = {
+  id: string;
+  code: string;
+  status: string;
+  referrer_type: string;
+  referrer_number: string;
+  referee_type: string;
+  referee_number: string;
+  trigger: string;
+  trigger_trips: number | null;
+  deadline_at: string | null;
+  referrer_amount: string;
+  referee_amount: string;
+  onboarded_at: string | null;
+  referrer_rewarded_at: string | null;
+  created_at: string;
+};
+
+const referralViews = ["", "SIGNED_UP", "ONBOARDED", "REWARDED", "EXPIRED"];
+
+/** Who brought whom. Read-only: rewards are paid by the backend; amounts are set in Business rules. */
+function Referrals({ actions }: { actions: Actions }) {
+  const [status, setStatus] = useState("");
+  const [cursors, setCursors] = useState([""]);
+  const cursor = cursors[cursors.length - 1];
+  const params = new URLSearchParams(
+    Object.entries({ status, cursor, limit: "25" }).filter(([, v]) => v),
+  ).toString();
+  const state = useApi<[Page<Referral>]>([`/admin/referrals?${params}`]);
+
+  return (
+    <div className="pricing-body">
+      <DashCard
+        title="Referrals"
+        sub="Customers and riders who invited someone. Reward amounts are in Business rules."
+      >
+        <div className="drivers-filters">
+          <div className="dash-segmented" role="group" aria-label="Status">
+            {referralViews.map((v) => (
+              <button
+                key={v || "all"}
+                type="button"
+                aria-pressed={status === v}
+                className={status === v ? "active" : ""}
+                onClick={() => {
+                  setStatus(v);
+                  setCursors([""]);
+                }}
+              >
+                {v ? label(v) : "All"}
+              </button>
+            ))}
+          </div>
+        </div>
+        {!state.data ? (
+          <LoadState error={state.error} retry={actions.refresh} />
+        ) : state.data[0].items.length === 0 ? (
+          <p className="dash-empty orders-empty">No referrals yet.</p>
+        ) : (
+          <>
+            <div className="orders-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Invited by</th>
+                    <th>Joined</th>
+                    <th>Reward when</th>
+                    <th>Rewards</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.data[0].items.map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        {r.referrer_number}
+                        <small>
+                          {label(r.referrer_type)} ·{" "}
+                          <code className="customers-code">{r.code}</code>
+                        </small>
+                      </td>
+                      <td>
+                        {r.referee_number}
+                        <small>
+                          {label(r.referee_type)} · {dateTime(r.created_at)}
+                        </small>
+                      </td>
+                      <td>
+                        {r.trigger === "TRIPS_COMPLETED" && r.trigger_trips
+                          ? `${r.trigger_trips} trips done`
+                          : label(r.trigger)}
+                        {r.deadline_at && (
+                          <small>by {dateTime(r.deadline_at)}</small>
+                        )}
+                      </td>
+                      <td className="orders-num">
+                        {rupees(r.referrer_amount)} + {rupees(r.referee_amount)}
+                        <small>inviter + friend</small>
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " +
+                            (r.status === "REWARDED"
+                              ? "good"
+                              : r.status === "EXPIRED"
+                                ? ""
+                                : "wait")
+                          }
+                        >
+                          {label(r.status)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager
+              count={state.data[0].total_count}
+              cursor={cursor}
+              next={state.data[0].next_cursor}
+              onNext={(c) => setCursors([...cursors, c])}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+            />
+          </>
+        )}
+      </DashCard>
+    </div>
   );
 }

@@ -14,6 +14,7 @@ import {
   type Order,
   type Page,
 } from "@/lib/cms/client";
+import { clearOpenedRecord, useOpenedRecord } from "@/lib/cms/open-record";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
@@ -62,6 +63,13 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
   const [selected, setSelected] = useState<Order | null>(null);
   // An order opened by its exact number, which can be older than the reporting period.
   const [looked, setLooked] = useState<Order | null>(null);
+  // An order picked in global search: shown like an exact lookup until another row is picked.
+  const opened = useOpenedRecord<Order>("order");
+  const pinned = looked ?? opened;
+  const unpin = () => {
+    setLooked(null);
+    clearOpenedRecord();
+  };
   const [number_, setNumber] = useState("");
   const [finding, setFinding] = useState(false);
   const cursor = cursors.at(-1) || "";
@@ -85,7 +93,7 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
   const rows = orders.data?.[0];
   // Keep the side panel on a row from the current page; otherwise show the first one.
   const current =
-    looked ??
+    pinned ??
     rows?.items.find((o) => o.id === selected?.id) ??
     rows?.items[0] ??
     null;
@@ -194,14 +202,10 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
 
           <div className="orders-body">
             <section className="dash-card orders-list">
-              {looked && (
+              {pinned && (
                 <p className="drivers-hint">
-                  Showing {looked.order_number}.{" "}
-                  <button
-                    type="button"
-                    className="zones-link"
-                    onClick={() => setLooked(null)}
-                  >
+                  Showing {pinned.order_number}.{" "}
+                  <button type="button" className="zones-link" onClick={unpin}>
                     Back to the list
                   </button>
                 </p>
@@ -331,13 +335,13 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                             aria-selected={current?.id === o.id}
                             tabIndex={0}
                             onClick={() => {
-                              setLooked(null);
+                              unpin();
                               setSelected(o);
                             }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
-                                setLooked(null);
+                                unpin();
                                 setSelected(o);
                               }
                             }}

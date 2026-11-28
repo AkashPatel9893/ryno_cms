@@ -2,7 +2,16 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
-import { label, post, useApi, type Actions } from "@/lib/cms/client";
+import {
+  api,
+  label,
+  number,
+  post,
+  useApi,
+  type Actions,
+} from "@/lib/cms/client";
+import { driversByZone } from "@/features/live-map/geo";
+import { type LiveDriver } from "@/features/live-map/components/live-map-card";
 import { LoadState } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
@@ -24,7 +33,103 @@ type Zone = {
   zone_type: string;
   priority: number;
   is_active: boolean;
+  boundary: [number, number][];
 };
+
+function reasonOf(form: FormData) {
+  const reason = String(form.get("reason") || "").trim();
+  if (reason.length < 3)
+    throw new Error("Write a reason (3 characters or more).");
+  return reason;
+}
+
+function editZoneDialog(actions: Actions, zone: Zone) {
+  actions.dialog({
+    title: `Edit ${zone.name}`,
+    body: (
+      <p className="muted">
+        A paused zone stops taking new bookings from the next request. Trips
+        already booked are not affected.
+      </p>
+    ),
+    fields: [
+      { name: "name", label: "Zone name", value: zone.name, required: true },
+      {
+        name: "priority",
+        label: "Priority (higher wins where zones overlap)",
+        type: "number",
+        value: String(zone.priority),
+      },
+      {
+        name: "is_active",
+        label: "Status",
+        value: zone.is_active ? "true" : "false",
+        options: [
+          { value: "true", label: "Active" },
+          { value: "false", label: "Paused" },
+        ],
+      },
+      { name: "reason", label: "Reason", required: true },
+    ],
+    submitLabel: "Save",
+    submit: async (form) => {
+      const reason = reasonOf(form);
+      const name = String(form.get("name") || "").trim();
+      const priority = Number(form.get("priority"));
+      if (!name) throw new Error("Enter a zone name.");
+      if (!Number.isInteger(priority))
+        throw new Error("Priority must be a whole number.");
+      const body: Record<string, unknown> = { reason };
+      if (name !== zone.name) body.name = name;
+      if (priority !== zone.priority) body.priority = priority;
+      const active = form.get("is_active") === "true";
+      if (active !== zone.is_active) body.is_active = active;
+      if (Object.keys(body).length === 1) throw new Error("Nothing changed.");
+      await api(`/admin/zones/${zone.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      actions.refresh();
+      actions.notify(`${name} saved.`);
+    },
+  });
+}
+
+function editShapeDialog(actions: Actions, zone: Zone) {
+  actions.dialog({
+    title: `Change the shape of ${zone.name}`,
+    body: (
+      <p className="muted">
+        One &quot;latitude, longitude&quot; per line, going around the area.
+        This replaces the whole shape.
+      </p>
+    ),
+    fields: [
+      {
+        name: "boundary",
+        label: "Corner points",
+        type: "textarea",
+        required: true,
+        value: (zone.boundary ?? [])
+          .map(([lat, lng]) => `${lat}, ${lng}`)
+          .join("\n"),
+      },
+      { name: "reason", label: "Reason", required: true },
+    ],
+    submitLabel: "Save shape",
+    submit: async (form) => {
+      const reason = reasonOf(form);
+      const points = parseBoundary(String(form.get("boundary") || ""));
+      if (typeof points === "string") throw new Error(points);
+      await api(`/admin/zones/${zone.id}/boundary`, {
+        method: "PUT",
+        body: JSON.stringify({ boundary: points, reason }),
+      });
+      actions.refresh();
+      actions.notify(`Shape of ${zone.name} saved.`);
+    },
+  });
+}
 
 const tabs = ["Service zones", "Vehicle types"] as const;
 type Tab = (typeof tabs)[number];
@@ -67,6 +172,15 @@ function ServiceZones({ actions }: { actions: Actions }) {
     market ? [`/admin/markets/${market.id}/zones`] : [],
     Boolean(market),
   );
+  const live = useApi<[{ items: LiveDriver[]; truncated: boolean }]>(
+    market ? [`/admin/live/drivers?market_id=${market.id}`] : [],
+    Boolean(market),
+    30_000,
+  );
+  const online =
+    zones.data && live.data
+      ? driversByZone(zones.data[0], live.data[0].items)
+      : null;
 
   if (!markets.data)
     return <LoadState error={markets.error} retry={actions.refresh} />;
@@ -121,6 +235,8 @@ function ServiceZones({ actions }: { actions: Actions }) {
                   <th>Type</th>
                   <th>Priority</th>
                   <th>Status</th>
+                  <th>Drivers online</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -149,6 +265,32 @@ function ServiceZones({ actions }: { actions: Actions }) {
                         {z.is_active ? "Active" : "Paused"}
                       </span>
                     </td>
+                    <td className="orders-num">
+                      {online ? number(online.get(z.id)?.online ?? 0) : "…"}
+                      {online && (online.get(z.id)?.online ?? 0) > 0 && (
+                        <small>
+                          {number(online.get(z.id)?.free ?? 0)} free
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      <div className="zones-head-actions">
+                        <button
+                          type="button"
+                          className="dash-button"
+                          onClick={() => editZoneDialog(actions, z)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="dash-button"
+                          onClick={() => editShapeDialog(actions, z)}
+                        >
+                          Shape
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -157,7 +299,11 @@ function ServiceZones({ actions }: { actions: Actions }) {
         )}
         <p className="drivers-hint">
           Higher priority wins where zones overlap. A restricted zone blocks
-          pickups inside it.
+          pickups inside it. Drivers online updates every 30 seconds
+          {live.data?.[0].truncated
+            ? " (only the first drivers are counted)"
+            : ""}
+          .
         </p>
       </DashCard>
 

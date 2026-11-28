@@ -14,6 +14,7 @@ import {
   type Page,
   type Row,
 } from "@/lib/cms/client";
+import { clearOpenedRecord, useOpenedRecord } from "@/lib/cms/open-record";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
@@ -35,6 +36,9 @@ const openEnquiry = ["NEW", "ASSIGNED", "FOLLOW_UP"];
 
 export function CustomersScreen({ period, actions }: ScreenProps) {
   const [tab, setTab] = useState<Tab>("All customers");
+  // A search pick always lands on the main list.
+  const searched = useOpenedRecord<Customer>("customer");
+  const shownTab: Tab = searched ? "All customers" : tab;
   const enquiries = useApi<[Page<Row>]>(["/admin/web-enquiries?limit=50"]);
   const openCount = enquiries.data?.[0].items.filter((e) =>
     openEnquiry.includes(String(e.status)),
@@ -49,9 +53,12 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
               key={t}
               type="button"
               role="tab"
-              aria-selected={tab === t}
-              className={tab === t ? "active" : ""}
-              onClick={() => setTab(t)}
+              aria-selected={shownTab === t}
+              className={shownTab === t ? "active" : ""}
+              onClick={() => {
+                clearOpenedRecord();
+                setTab(t);
+              }}
             >
               {t}
               {t === "Web enquiries" && openCount ? ` (${openCount})` : ""}
@@ -60,11 +67,11 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
         </div>
       </div>
 
-      {tab === "All customers" && (
+      {shownTab === "All customers" && (
         <AllCustomers period={period} actions={actions} />
       )}
-      {tab === "B2B accounts" && <BusinessAccounts actions={actions} />}
-      {tab === "Web enquiries" && (
+      {shownTab === "B2B accounts" && <BusinessAccounts actions={actions} />}
+      {shownTab === "Web enquiries" && (
         <Enquiries
           actions={actions}
           rows={enquiries.data?.[0].items}
@@ -80,6 +87,12 @@ function AllCustomers({ period, actions }: ScreenProps) {
   const [search, setSearch] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A record picked in global search: shown until another row is picked.
+  const opened = useOpenedRecord<Customer>("customer");
+  const pick = (id: string) => {
+    clearOpenedRecord();
+    setSelectedId(id);
+  };
   const cursor = cursors.at(-1) || "";
   const list = useApi<[Page<Customer>]>([
     `/admin/customers?${query(period, { customer_type: segments[segment].type, q: search, cursor, limit: "12" })}`,
@@ -93,11 +106,26 @@ function AllCustomers({ period, actions }: ScreenProps) {
   );
   const rows = list.data?.[0];
   const current =
-    rows?.items.find((c) => c.id === selectedId) ?? rows?.items[0] ?? null;
+    opened ??
+    rows?.items.find((c) => c.id === selectedId) ??
+    rows?.items[0] ??
+    null;
 
   return (
     <div className="orders-body">
       <section className="dash-card orders-list">
+        {opened && (
+          <p className="drivers-hint">
+            Showing {opened.display_name}.{" "}
+            <button
+              type="button"
+              className="zones-link"
+              onClick={clearOpenedRecord}
+            >
+              Back to the list
+            </button>
+          </p>
+        )}
         <div className="drivers-filters">
           <div className="dash-segmented" role="group" aria-label="Segment">
             {segments.map((s, i) => (
@@ -153,11 +181,11 @@ function AllCustomers({ period, actions }: ScreenProps) {
                       className={current?.id === c.id ? "selected" : ""}
                       aria-selected={current?.id === c.id}
                       tabIndex={0}
-                      onClick={() => setSelectedId(c.id)}
+                      onClick={() => pick(c.id)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          setSelectedId(c.id);
+                          pick(c.id);
                         }
                       }}
                     >

@@ -10,11 +10,13 @@ import {
   query,
   useApi,
   type Actions,
+  type Aggregate,
   type Page,
   type Row,
 } from "@/lib/cms/client";
+import { clearOpenedRecord, useOpenedRecord } from "@/lib/cms/open-record";
 import { LoadState, Pager } from "@/components/cms/ui";
-import { DashCard } from "@/components/cms/ops-ui";
+import { DashCard, KpiRow } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import { onboardingDecision, type PendingDriver } from "./driver-verification";
 import { DriverSidePanel } from "./driver-side-panel";
@@ -44,13 +46,50 @@ type Tab = (typeof tabs)[number];
 
 export function DriversScreen({ period, actions }: ScreenProps) {
   const [tab, setTab] = useState<Tab>("All drivers");
+  // A search pick always lands on the main list.
+  const searched = useOpenedRecord<Driver>("driver");
+  const shownTab: Tab = searched ? "All drivers" : tab;
   const applications = useApi<[PendingDriver[]]>([
     "/admin/onboarding/pending?limit=100",
   ]);
   const waiting = applications.data?.[0].length;
+  const summary = useApi<
+    [
+      Aggregate<{
+        registered_riders: number;
+        approved_riders: number;
+        suspended_riders: number;
+        blocked_riders: number;
+        online_riders: number | null;
+        on_delivery_riders: number | null;
+      }>,
+    ]
+  >([`/admin/partners/summary?${query(period)}`]);
+  const s = summary.data?.[0].data;
+  const n = (v: number | null | undefined) =>
+    s ? (v == null ? "—" : number(v)) : "…";
 
   return (
     <div className="orders">
+      <KpiRow
+        items={[
+          {
+            label: "Riders",
+            value: n(s?.registered_riders),
+            note: s ? `${number(s.approved_riders)} approved` : "Registered",
+          },
+          {
+            label: "Online now",
+            value: n(s?.online_riders),
+            note: s ? `${n(s.on_delivery_riders)} on a delivery` : "Right now",
+          },
+          {
+            label: "Suspended",
+            value: n(s?.suspended_riders),
+            note: s ? `${number(s.blocked_riders)} blocked` : "Right now",
+          },
+        ]}
+      />
       <div className="orders-tabs">
         <div role="tablist" aria-label="Drivers views">
           {tabs.map((t) => (
@@ -58,9 +97,12 @@ export function DriversScreen({ period, actions }: ScreenProps) {
               key={t}
               type="button"
               role="tab"
-              aria-selected={tab === t}
-              className={tab === t ? "active" : ""}
-              onClick={() => setTab(t)}
+              aria-selected={shownTab === t}
+              className={shownTab === t ? "active" : ""}
+              onClick={() => {
+                clearOpenedRecord();
+                setTab(t);
+              }}
             >
               {t}
               {t === "Applications" && waiting ? ` (${waiting})` : ""}
@@ -69,18 +111,20 @@ export function DriversScreen({ period, actions }: ScreenProps) {
         </div>
       </div>
 
-      {tab === "All drivers" && (
+      {shownTab === "All drivers" && (
         <AllDrivers period={period} actions={actions} />
       )}
-      {tab === "Applications" && (
+      {shownTab === "Applications" && (
         <Applications
           actions={actions}
           rows={applications.data?.[0]}
           error={applications.error}
         />
       )}
-      {tab === "Expiring documents" && <ExpiringDocuments actions={actions} />}
-      {tab === "Invitations" && <Invitations actions={actions} />}
+      {shownTab === "Expiring documents" && (
+        <ExpiringDocuments actions={actions} />
+      )}
+      {shownTab === "Invitations" && <Invitations actions={actions} />}
     </div>
   );
 }
@@ -90,17 +134,39 @@ function AllDrivers({ period, actions }: ScreenProps) {
   const [search, setSearch] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A record picked in global search: shown until another row is picked.
+  const opened = useOpenedRecord<Driver>("driver");
+  const pick = (id: string) => {
+    clearOpenedRecord();
+    setSelectedId(id);
+  };
   const cursor = cursors.at(-1) || "";
   const list = useApi<[Page<Driver>]>([
     `/admin/drivers?${query(period, { ...chips[chip].params, q: search, cursor, limit: "12" })}`,
   ]);
   const rows = list.data?.[0];
   const current =
-    rows?.items.find((d) => d.id === selectedId) ?? rows?.items[0] ?? null;
+    opened ??
+    rows?.items.find((d) => d.id === selectedId) ??
+    rows?.items[0] ??
+    null;
 
   return (
     <div className="orders-body">
       <section className="dash-card orders-list">
+        {opened && (
+          <p className="drivers-hint">
+            Showing{" "}
+            {[opened.first_name, opened.last_name].filter(Boolean).join(" ")}.{" "}
+            <button
+              type="button"
+              className="zones-link"
+              onClick={clearOpenedRecord}
+            >
+              Back to the list
+            </button>
+          </p>
+        )}
         <div className="drivers-filters">
           <input
             aria-label="Search drivers"
@@ -155,11 +221,11 @@ function AllDrivers({ period, actions }: ScreenProps) {
                       className={current?.id === d.id ? "selected" : ""}
                       aria-selected={current?.id === d.id}
                       tabIndex={0}
-                      onClick={() => setSelectedId(d.id)}
+                      onClick={() => pick(d.id)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          setSelectedId(d.id);
+                          pick(d.id);
                         }
                       }}
                     >

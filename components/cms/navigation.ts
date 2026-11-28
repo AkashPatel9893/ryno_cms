@@ -2,6 +2,8 @@ import {
   BarChart3,
   Building2,
   Database,
+  Gift,
+  Settings,
   Headset,
   LayoutDashboard,
   Map,
@@ -30,7 +32,9 @@ export type Section =
   | "Customers"
   | "Marketing"
   | "Analytics"
+  | "Incentives"
   | "Staff"
+  | "Settings"
   | "Data";
 
 export type NavItem = {
@@ -92,6 +96,12 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         slug: "zones",
         icon: MapPinned,
       },
+      {
+        section: "Incentives",
+        label: "Rider incentives",
+        slug: "incentives",
+        icon: Gift,
+      },
     ],
   },
   {
@@ -144,6 +154,12 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         icon: UserCog,
       },
       {
+        section: "Settings",
+        label: "Business rules",
+        slug: "settings",
+        icon: Settings,
+      },
+      {
         section: "Data",
         label: "Data import/export",
         slug: "data",
@@ -180,6 +196,9 @@ export const descriptions: Record<Section, string> = {
   Marketing: "Coupons, campaigns and the images they use.",
   Analytics:
     "Explore booking demand, delivered fares and real-time operations.",
+  Incentives:
+    "Programmes that pay riders for reaching targets, and perks shown in the app.",
+  Settings: "Limits and rules the platform runs on, per market or for all.",
   Staff: "Who can sign in to the console, and what each role can do.",
   Data: "Bring validated records in. Download traceable CSV snapshots.",
 };

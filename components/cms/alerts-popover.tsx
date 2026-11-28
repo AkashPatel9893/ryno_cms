@@ -25,17 +25,19 @@ export function AlertsPopover({
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   const activeAlerts =
     alerts?.items.filter((alert) => alert.status !== "RESOLVED") ?? [];
 
   async function handleAcknowledge(alertId: string) {
     setActionBusy(true);
+    setActionError("");
     try {
       await post(`/admin/alerts/${alertId}/acknowledge`);
       onRefresh();
-    } catch {
-      // Handled by refresh
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not save.");
     } finally {
       setActionBusy(false);
     }
@@ -51,8 +53,8 @@ export function AlertsPopover({
       setResolvingId(null);
       setResolveNote("");
       onRefresh();
-    } catch {
-      // Handled by refresh
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not save.");
     } finally {
       setActionBusy(false);
     }
@@ -104,6 +106,14 @@ export function AlertsPopover({
               className="max-h-[min(360px,50vh)] overflow-y-auto overscroll-contain"
               aria-live="polite"
             >
+              {actionError && (
+                <p
+                  className="px-5 pt-3 text-xs text-[var(--accent-text)]"
+                  role="alert"
+                >
+                  {actionError}
+                </p>
+              )}
               {loading && !alerts ? (
                 <p
                   className="flex items-center justify-center gap-2 px-5 py-8 text-sm text-[var(--muted)]"
@@ -146,7 +156,7 @@ export function AlertsPopover({
 
                       <div className="mt-2.5 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
-                          {alert.status === "TRIGGERED" && (
+                          {alert.status === "OPEN" && (
                             <button
                               type="button"
                               disabled={actionBusy}

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
   label,
@@ -13,6 +13,7 @@ import { LoadState } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import { AssignPanel } from "./assign-panel";
+import { LiveMapCard, type LiveDriver } from "./live-map-card";
 
 type ActiveTrip = {
   id: string;
@@ -27,15 +28,6 @@ type ActiveTrip = {
   order_number?: string | null;
   pickup_label?: string | null;
   drop_label?: string | null;
-};
-type LiveDriver = {
-  driver_id: string;
-  name: string;
-  vehicle_type_id: string;
-  status: "FREE" | "ON_DELIVERY";
-  current_trip_id: string | null;
-  position: { lat: number; lng: number } | null;
-  last_update_at: string | null;
 };
 type LiveDrivers = { items: LiveDriver[]; count: number; truncated: boolean };
 type Market = { id: string; name: string };
@@ -88,8 +80,12 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
   );
 
   // Oldest first: the order waiting longest needs a driver most.
-  const queue = [...(waiting.data?.[0].items ?? [])].sort((a, b) =>
-    a.created_at.localeCompare(b.created_at),
+  const queue = useMemo(
+    () =>
+      [...(waiting.data?.[0].items ?? [])].sort((a, b) =>
+        a.created_at.localeCompare(b.created_at),
+      ),
+    [waiting.data],
   );
   const current = queue.find((o) => o.id === selectedId) ?? queue[0] ?? null;
   const online = drivers.data?.[0];
@@ -97,8 +93,9 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
   const busyCount = online?.items.filter(
     (d) => d.status === "ON_DELIVERY",
   ).length;
-  const vehicleName = new Map(
-    (meta.data?.[1] ?? []).map((v) => [v.id, v.display_name]),
+  const vehicleName = useMemo(
+    () => new Map((meta.data?.[1] ?? []).map((v) => [v.id, v.display_name])),
+    [meta.data],
   );
   const updated = Math.max(
     waiting.updatedAt,
@@ -140,12 +137,23 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
 
       <div className="live-body">
         <div className="live-main">
+          <LiveMapCard
+            marketId={market?.id ?? null}
+            marketName={market?.name ?? null}
+            drivers={online?.items ?? null}
+            truncated={online?.truncated ?? false}
+            queue={queue}
+            vehicleName={vehicleName}
+            selectedOrderId={current?.id ?? null}
+            onSelectOrder={setSelectedId}
+            now={now}
+          />
           <DashCard
             title="Trips on the road"
             sub={trips.data ? `${trips.data[0].length} in progress` : undefined}
           >
             {!trips.data ? (
-              <LoadState error={trips.error} retry={actions.refresh} />
+              <LoadState error={trips.error} retry={actions.refresh} inline />
             ) : trips.data[0].length === 0 ? (
               <p className="dash-empty">No trips on the road right now.</p>
             ) : (
@@ -207,75 +215,6 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
               </div>
             )}
           </DashCard>
-
-          <DashCard
-            title="Online drivers"
-            sub={
-              online
-                ? `${online.count} online${online.truncated ? " (showing the first ones)" : ""}${market ? ` in ${market.name}` : ""}`
-                : undefined
-            }
-          >
-            {!online ? (
-              <LoadState
-                error={drivers.error ?? meta.error}
-                retry={actions.refresh}
-              />
-            ) : online.items.length === 0 ? (
-              <p className="dash-empty">No drivers online right now.</p>
-            ) : (
-              <div className="orders-table-wrap">
-                <table className="dash-table">
-                  <thead>
-                    <tr>
-                      <th>Driver</th>
-                      <th>Vehicle</th>
-                      <th>Status</th>
-                      <th>Last location</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {online.items.map((d) => (
-                      <tr key={d.driver_id}>
-                        <td>
-                          <strong>{d.name}</strong>
-                        </td>
-                        <td>{vehicleName.get(d.vehicle_type_id) ?? "—"}</td>
-                        <td>
-                          <span
-                            className={
-                              "order-pill " +
-                              (d.status === "FREE" ? "good" : "live")
-                            }
-                          >
-                            {d.status === "FREE" ? "Free" : "On delivery"}
-                          </span>
-                        </td>
-                        <td className="orders-date">
-                          {d.position ? (
-                            <a
-                              className="zones-link"
-                              href={`https://www.google.com/maps?q=${d.position.lat},${d.position.lng}`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {d.position.lat.toFixed(4)},{" "}
-                              {d.position.lng.toFixed(4)}
-                            </a>
-                          ) : (
-                            "No fix yet"
-                          )}
-                          {d.last_update_at && (
-                            <small>{waited(d.last_update_at, now)} ago</small>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </DashCard>
         </div>
 
         <div className="live-side">
@@ -290,7 +229,7 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
             }
           >
             {!waiting.data ? (
-              <LoadState error={waiting.error} retry={actions.refresh} />
+              <LoadState error={waiting.error} retry={actions.refresh} inline />
             ) : queue.length === 0 ? (
               <p className="dash-empty">
                 Every order has a driver. Nothing waiting.

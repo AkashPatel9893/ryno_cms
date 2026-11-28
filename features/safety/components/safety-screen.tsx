@@ -1,40 +1,46 @@
 "use client";
 import { useState } from "react";
-import { dateTime, label, useApi, type Page } from "@/lib/cms/client";
+import { dateTime, label, rupees, useApi, type Page } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
-import { IncidentPanel, type Ticket } from "./incident-panel";
+import { IncidentPanel, type IncidentItem } from "./incident-panel";
+import { ClaimPanel, type ClaimItem } from "./claim-panel";
 
-type Inbox = Page<Ticket> & { status_counts: Record<string, number> };
+type Inbox<T> = Page<T> & { status_counts: Record<string, number> };
 
-/** Safety reports are support tickets in these categories until the incidents backend (#49) exists. */
-const INCIDENTS = "DRIVER_BEHAVIOUR";
-const CLAIMS = "DAMAGE";
-const openStatuses = [
-  "OPEN",
-  "ASSIGNED",
-  "IN_PROGRESS",
-  "WAITING_CUSTOMER",
-  "WAITING_INTERNAL",
-];
 const tabs = ["Incidents", "Goods claims"] as const;
 type Tab = (typeof tabs)[number];
 
-function openCount(inbox: Inbox | undefined) {
-  if (!inbox) return null;
-  return openStatuses.reduce((n, s) => n + (inbox.status_counts[s] ?? 0), 0);
+const INCIDENT_TYPES = ["SOS", "ACCIDENT", "RUDE_BEHAVIOUR", "OTHER"];
+const incidentViews = [
+  { name: "Open", status: "OPEN" },
+  { name: "Closed", status: "CLOSED" },
+  { name: "All", status: "" },
+];
+const CLAIM_TYPES = ["DAMAGED", "LOST"];
+const claimViews = [
+  { name: "To review", status: "SUBMITTED" },
+  { name: "Approved", status: "APPROVED" },
+  { name: "Partial", status: "PARTIAL" },
+  { name: "Rejected", status: "REJECTED" },
+  { name: "All", status: "" },
+];
+
+function params(values: Record<string, string>) {
+  return new URLSearchParams(
+    Object.fromEntries(Object.entries(values).filter(([, v]) => v)),
+  ).toString();
 }
 
 export function SafetyScreen({ actions }: ScreenProps) {
   const [tab, setTab] = useState<Tab>("Incidents");
-  const incidents = useApi<[Inbox]>([
-    `/admin/support/inbox?category=${INCIDENTS}&limit=50`,
+  // Counts for the header: one item is enough, status_counts covers every status.
+  const counts = useApi<[Inbox<IncidentItem>, Inbox<ClaimItem>]>([
+    "/admin/incidents?limit=1",
+    "/admin/claims?limit=1",
   ]);
-  const claims = useApi<[Inbox]>([
-    `/admin/support/inbox?category=${CLAIMS}&limit=50`,
-  ]);
-  const openIncidents = openCount(incidents.data?.[0]);
-  const openClaims = openCount(claims.data?.[0]);
+  const openIncidents = counts.data?.[0].status_counts.OPEN ?? null;
+  const claimsToReview = counts.data?.[1].status_counts.SUBMITTED ?? null;
 
   return (
     <div className="orders">
@@ -59,82 +65,111 @@ export function SafetyScreen({ actions }: ScreenProps) {
               {openIncidents} open
             </span>
           )}
-          {openClaims != null && (
-            <span className={"order-pill " + (openClaims ? "wait" : "")}>
-              {openClaims} {openClaims === 1 ? "claim" : "claims"} to review
+          {claimsToReview != null && (
+            <span className={"order-pill " + (claimsToReview ? "wait" : "")}>
+              {claimsToReview} {claimsToReview === 1 ? "claim" : "claims"} to
+              review
             </span>
           )}
         </div>
       </div>
 
-      {tab === "Incidents" && (
-        <TicketQueue
-          kind="incident"
-          inbox={incidents.data?.[0]}
-          error={incidents.error}
-          actions={actions}
-        />
-      )}
-      {tab === "Goods claims" && (
-        <TicketQueue
-          kind="claim"
-          inbox={claims.data?.[0]}
-          error={claims.error}
-          actions={actions}
-        />
+      {tab === "Incidents" ? (
+        <IncidentQueue actions={actions} />
+      ) : (
+        <ClaimQueue actions={actions} />
       )}
     </div>
   );
 }
 
-function TicketQueue({
-  kind,
-  inbox,
-  error,
-  actions,
+function Filters({
+  search,
+  onSearch,
+  placeholder,
+  views,
+  view,
+  onView,
+  types,
+  type,
+  onType,
 }: {
-  kind: "incident" | "claim";
-  inbox: Inbox | undefined;
-  error: string | null;
-  actions: ScreenProps["actions"];
+  search: string;
+  onSearch: (v: string) => void;
+  placeholder: string;
+  views: { name: string }[];
+  view: number;
+  onView: (i: number) => void;
+  types: string[];
+  type: string;
+  onType: (v: string) => void;
 }) {
-  const [showClosed, setShowClosed] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const items = (inbox?.items ?? []).filter(
-    (t) => showClosed || openStatuses.includes(t.status),
+  return (
+    <div className="safety-list-head drivers-filters">
+      <input
+        aria-label="Search"
+        placeholder={placeholder}
+        value={search}
+        onChange={(e) => onSearch(e.target.value)}
+      />
+      <select
+        aria-label="Type"
+        value={type}
+        onChange={(e) => onType(e.target.value)}
+      >
+        <option value="">All types</option>
+        {types.map((t) => (
+          <option key={t} value={t}>
+            {label(t)}
+          </option>
+        ))}
+      </select>
+      <div className="dash-segmented" role="group" aria-label="Status">
+        {views.map((v, i) => (
+          <button
+            key={v.name}
+            type="button"
+            aria-pressed={view === i}
+            className={view === i ? "active" : ""}
+            onClick={() => onView(i)}
+          >
+            {v.name}
+          </button>
+        ))}
+      </div>
+    </div>
   );
+}
+
+function IncidentQueue({ actions }: { actions: ScreenProps["actions"] }) {
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState(0);
+  const [type, setType] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const state = useApi<[Inbox<IncidentItem>]>([
+    `/admin/incidents?${params({ status: incidentViews[view].status, type, q: search.trim(), limit: "50" })}`,
+  ]);
+  const items = state.data?.[0].items ?? [];
   const current = items.find((t) => t.id === selectedId) ?? items[0] ?? null;
 
   return (
     <div className="safety-body">
       <div className="safety-list">
-        <div className="safety-list-head">
-          <div className="dash-segmented">
-            <button
-              type="button"
-              className={!showClosed ? "active" : ""}
-              onClick={() => setShowClosed(false)}
-            >
-              Open
-            </button>
-            <button
-              type="button"
-              className={showClosed ? "active" : ""}
-              onClick={() => setShowClosed(true)}
-            >
-              All
-            </button>
-          </div>
-        </div>
-
-        {!inbox ? (
-          <LoadState error={error} retry={actions.refresh} />
+        <Filters
+          search={search}
+          onSearch={setSearch}
+          placeholder="Incident or order number, or phone digits"
+          views={incidentViews}
+          view={view}
+          onView={setView}
+          types={INCIDENT_TYPES}
+          type={type}
+          onType={setType}
+        />
+        {!state.data ? (
+          <LoadState error={state.error} retry={actions.refresh} />
         ) : items.length === 0 ? (
-          <p className="dash-empty orders-empty">
-            {kind === "incident"
-              ? "No open safety reports."
-              : "No open damage or loss claims."}
-          </p>
+          <p className="dash-empty orders-empty">No incidents match.</p>
         ) : (
           <ul className="safety-items">
             {items.map((t) => (
@@ -145,17 +180,19 @@ function TicketQueue({
                   className={
                     "safety-item" +
                     (current?.id === t.id ? " active" : "") +
-                    (t.priority === "URGENT" ? " urgent" : "")
+                    (t.type === "SOS" && t.status === "OPEN" ? " urgent" : "")
                   }
                   onClick={() => setSelectedId(t.id)}
                 >
                   <span className="safety-item-top">
-                    <strong>{t.subject}</strong>
-                    <TicketPill status={t.status} />
+                    <strong>
+                      {label(t.type)} · {label(t.raiser_type)}
+                    </strong>
+                    <StatusPill open={t.status === "OPEN"} />
                   </span>
                   <small>
-                    {t.ticket_number} · {dateTime(t.created_at)}
-                    {t.priority !== "NORMAL" && ` · ${label(t.priority)}`}
+                    {t.incident_number} · order {t.order_number} ·{" "}
+                    {dateTime(t.created_at)}
                   </small>
                 </button>
               </li>
@@ -163,14 +200,8 @@ function TicketQueue({
           </ul>
         )}
       </div>
-
       {current ? (
-        <IncidentPanel
-          key={current.id}
-          ticket={current}
-          kind={kind}
-          actions={actions}
-        />
+        <IncidentPanel key={current.id} item={current} actions={actions} />
       ) : (
         <div />
       )}
@@ -178,18 +209,84 @@ function TicketQueue({
   );
 }
 
-export function TicketPill({ status }: { status: string }) {
+function ClaimQueue({ actions }: { actions: ScreenProps["actions"] }) {
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState(0);
+  const [type, setType] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const state = useApi<[Inbox<ClaimItem>]>([
+    `/admin/claims?${params({ status: claimViews[view].status, claim_type: type, q: search.trim(), limit: "50" })}`,
+  ]);
+  const items = state.data?.[0].items ?? [];
+  const current = items.find((c) => c.id === selectedId) ?? items[0] ?? null;
+
+  return (
+    <div className="safety-body">
+      <div className="safety-list">
+        <Filters
+          search={search}
+          onSearch={setSearch}
+          placeholder="Claim or order number, or phone digits"
+          views={claimViews}
+          view={view}
+          onView={setView}
+          types={CLAIM_TYPES}
+          type={type}
+          onType={setType}
+        />
+        {!state.data ? (
+          <LoadState error={state.error} retry={actions.refresh} />
+        ) : items.length === 0 ? (
+          <p className="dash-empty orders-empty">No claims match.</p>
+        ) : (
+          <ul className="safety-items">
+            {items.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  aria-pressed={current?.id === c.id}
+                  className={
+                    "safety-item" + (current?.id === c.id ? " active" : "")
+                  }
+                  onClick={() => setSelectedId(c.id)}
+                >
+                  <span className="safety-item-top">
+                    <strong>
+                      {label(c.claim_type)}
+                      {c.claimed_amount && ` · ${rupees(c.claimed_amount)}`}
+                    </strong>
+                    <ClaimPill status={c.status} />
+                  </span>
+                  <small>
+                    {c.claim_number} · order {c.order_number} ·{" "}
+                    {dateTime(c.created_at)}
+                  </small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {current ? (
+        <ClaimPanel key={current.id} item={current} actions={actions} />
+      ) : (
+        <div />
+      )}
+    </div>
+  );
+}
+
+export function StatusPill({ open }: { open: boolean }) {
+  return (
+    <span className={"order-pill " + (open ? "bad" : "good")}>
+      {open ? "Open" : "Closed"}
+    </span>
+  );
+}
+
+export function ClaimPill({ status }: { status: string }) {
   const tone =
-    status === "OPEN"
-      ? "bad"
-      : ["RESOLVED", "CLOSED"].includes(status)
-        ? "good"
-        : "wait";
-  const text =
-    status === "OPEN"
-      ? "Open"
-      : ["RESOLVED", "CLOSED"].includes(status)
-        ? "Closed"
-        : "In review";
+    status === "SUBMITTED" ? "wait" : status === "REJECTED" ? "bad" : "good";
+  const text = status === "SUBMITTED" ? "To review" : label(status);
   return <span className={"order-pill " + tone}>{text}</span>;
 }

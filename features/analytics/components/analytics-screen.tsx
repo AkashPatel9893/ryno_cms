@@ -40,10 +40,14 @@ type DispatchSla = {
 };
 const secs = (v: number | null) =>
   v == null
-    ? "—"
-    : v < 90
-      ? `${Math.round(v)}s`
-      : `${Math.floor(v / 60)}m ${String(Math.round(v % 60)).padStart(2, "0")}s`;
+    ? "N/A"
+    : v < 1
+      ? "under 1s"
+      : v < 10
+        ? `${v.toFixed(1)}s`
+        : v < 90
+          ? `${Math.round(v)}s`
+          : `${Math.floor(v / 60)}m ${String(Math.round(v % 60)).padStart(2, "0")}s`;
 const pct = (v: string | null) =>
   v == null ? "—" : `${Math.round(Number(v) * 100)}%`;
 
@@ -165,7 +169,7 @@ export function AnalyticsScreen({ period, actions }: ScreenProps) {
         sub="How fast orders get a driver, and how often drivers accept."
       >
         {!sla.data ? (
-          <LoadState error={sla.error} retry={actions.refresh} />
+          <LoadState error={sla.error} retry={actions.refresh} inline />
         ) : sla.data[0].orders === 0 ? (
           <p className="dash-empty">No dispatched orders in this period.</p>
         ) : (
@@ -216,19 +220,21 @@ export function AnalyticsScreen({ period, actions }: ScreenProps) {
           <ColumnChart
             label="Revenue per day"
             format={short}
+            axisLabel="Each bar is one day (day of the month)"
             points={revenue.data.series.map((p) => ({
               label: String(new Date(p.date).getUTCDate()),
               value: Number(p.amount ?? 0),
-              title: `${day(p.date)}: ${rupees(p.amount ?? 0)} from ${p.bookings_count} orders`,
+              title: `${day(p.date)} · ${rupees(p.amount ?? 0)} from ${p.bookings_count} ${p.bookings_count === 1 ? "order" : "orders"}`,
             }))}
           />
         </DashCard>
         <DashCard title="Bookings per day" sub="By booking date, market days">
           <ColumnChart
+            axisLabel="Each bar is one day (day of the month)"
             points={demand.data.series.map((p) => ({
               label: String(new Date(p.date).getUTCDate()),
               value: p.bookings_count,
-              title: `${day(p.date)}: ${p.bookings_count} bookings`,
+              title: `${day(p.date)} · ${p.bookings_count} ${p.bookings_count === 1 ? "booking" : "bookings"}`,
             }))}
           />
         </DashCard>

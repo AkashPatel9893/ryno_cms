@@ -19,6 +19,7 @@ import {
 import { LoadState } from "@/components/cms/ui";
 import { DashCard, KpiRow, RankBars } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
+import { PayoutsTab, ReconciliationTab } from "./payouts-tab";
 
 type StatementRow = {
   measure: string;
@@ -32,7 +33,13 @@ type Statement = Aggregate<{
   reviewed_at: string | null;
   rows: StatementRow[];
 }>;
-const tabs = ["Collections", "Statement", "Audit history"] as const;
+const tabs = [
+  "Collections",
+  "Statement",
+  "Payouts",
+  "Reconciliation",
+  "Audit history",
+] as const;
 type Tab = (typeof tabs)[number];
 
 export function PaymentsReportsScreen({ period, actions }: ScreenProps) {
@@ -112,6 +119,10 @@ export function PaymentsReportsScreen({ period, actions }: ScreenProps) {
       {tab === "Collections" && <Collections value={value} period={period} />}
       {tab === "Statement" && (
         <StatementTab statement={statement} period={period} actions={actions} />
+      )}
+      {tab === "Payouts" && <PayoutsTab actions={actions} />}
+      {tab === "Reconciliation" && (
+        <ReconciliationTab period={period} actions={actions} />
       )}
       {tab === "Audit history" && <AuditHistory />}
     </div>

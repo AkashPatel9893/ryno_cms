@@ -102,6 +102,15 @@ export function Modal({
                     </option>
                   ))}
                 </select>
+              ) : field.type === "textarea" ? (
+                <textarea
+                  className="modal-textarea"
+                  name={field.name}
+                  required={field.required}
+                  defaultValue={field.value}
+                  rows={6}
+                  disabled={busy}
+                />
               ) : (
                 <Input
                   name={field.name}

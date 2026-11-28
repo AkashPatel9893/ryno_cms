@@ -41,61 +41,63 @@ export function CustomerSidePanel({
   period: ScreenProps["period"];
   actions: Actions;
 }) {
+  // Fresh numbers for this customer (same fields as the list row, which shows until it loads).
+  const detail = useApi<[Customer]>([
+    `/admin/customers/${customer.id}?${query(period)}`,
+  ]);
+  const c = detail.data?.[0] ?? customer;
   // The order register has no customer filter yet: search by the customer's phone, keep only their orders.
-  const digits = (customer.phone_full ?? "").replace(/\D/g, "").slice(-10);
+  const digits = (c.phone_full ?? "").replace(/\D/g, "").slice(-10);
   const orders = useApi<[Page<Order>]>(
     [`/admin/order-register?${query(period, { q: digits, limit: "20" })}`],
     digits.length === 10,
   );
   const recent =
-    orders.data?.[0].items
-      .filter((o) => o.customer.id === customer.id)
-      .slice(0, 5) ?? [];
+    orders.data?.[0].items.filter((o) => o.customer.id === c.id).slice(0, 5) ??
+    [];
 
   return (
     <div className="order-side">
       <DashCard
-        title={customer.display_name}
+        title={c.display_name}
         action={
           <span
-            className={
-              "order-pill " + (customer.status === "ACTIVE" ? "good" : "bad")
-            }
+            className={"order-pill " + (c.status === "ACTIVE" ? "good" : "bad")}
           >
-            {label(customer.status)}
+            {label(c.status)}
           </span>
         }
       >
         <dl className="order-facts">
           <dt>Customer no.</dt>
-          <dd>{customer.customer_number}</dd>
+          <dd>{c.customer_number}</dd>
           <dt>Phone</dt>
-          <dd>{phoneOf(customer)}</dd>
+          <dd>{phoneOf(c)}</dd>
           <dt>Email</dt>
-          <dd>{customer.email || "—"}</dd>
+          <dd>{c.email || "—"}</dd>
           <dt>Type</dt>
           <dd>
-            {customer.customer_type === "BUSINESS"
+            {c.customer_type === "BUSINESS"
               ? "Business (B2B)"
               : "Individual (B2C)"}
           </dd>
           <dt>Joined</dt>
-          <dd>{dateTime(customer.created_at)}</dd>
+          <dd>{dateTime(c.created_at)}</dd>
           <dt>Orders</dt>
           <dd>
-            {number(customer.period_bookings_count)} booked ·{" "}
-            {number(customer.period_delivered_count)} delivered
+            {number(c.period_bookings_count)} booked ·{" "}
+            {number(c.period_delivered_count)} delivered
           </dd>
           <dt>Spent</dt>
           <dd>
-            {customer.period_fare_revenue == null
+            {c.period_fare_revenue == null
               ? "—"
-              : rupees(customer.period_fare_revenue)}
+              : rupees(c.period_fare_revenue)}
           </dd>
         </dl>
         <div className="order-actions">
-          {customer.phone_full && (
-            <a className="dash-button" href={`tel:${customer.phone_full}`}>
+          {c.phone_full && (
+            <a className="dash-button" href={`tel:${c.phone_full}`}>
               Call
             </a>
           )}
