@@ -33,8 +33,8 @@ type LiveDrivers = { items: LiveDriver[]; count: number; truncated: boolean };
 type Market = { id: string; name: string };
 type VehicleType = { id: string; display_name: string };
 
-/** Everything on this board re-reads every 15 seconds while it is open. */
-const REFRESH_MS = 15_000;
+/** Orders, drivers and trips on this board re-read once a minute while it is open. */
+const REFRESH_MS = 60_000;
 
 /** "6m 12s" since a timestamp, ticking with `now`. */
 export function waited(since: string, now: number) {
@@ -110,7 +110,7 @@ export function LiveMapScreen({ period, actions }: ScreenProps) {
         <span className="order-pill good">
           Live{ago != null ? ` · ${ago}s ago` : ""}
         </span>
-        <span className="drivers-hint">Refreshes every 15 seconds.</span>
+        <span className="drivers-hint">Refreshes every minute.</span>
         <button
           type="button"
           className="dash-button live-refresh"

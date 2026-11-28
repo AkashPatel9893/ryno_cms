@@ -49,7 +49,8 @@ type IncidentDetail = {
 
 /** Pickup pins for at most this many waiting orders (one detail call each). */
 const MAX_ORDER_PINS = 20;
-const REFRESH_MS = 15_000;
+/** Open SOS alerts re-read once a minute, like the rest of the board. */
+const REFRESH_MS = 60_000;
 
 function ago(since: string | null, now: number) {
   if (!since) return "No update yet";
