@@ -150,3 +150,5 @@ stuck payout (they move money).
 - Document photos read "unavailable" in KYC review: the backend does not return `https://` links
   (backend items 6 and O2).
 - "Approve assignment" shows only when the backend sends `assignment_id` (backend item O7).
+- Approving a document asks no reason code; the CMS sends `VERIFIED` because the backend requires
+  one. Reject and resubmission still ask for it. A decided card leaves the pending list at once.

@@ -119,9 +119,9 @@ test("reviews a pending driver verification", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Approve verification" });
-  await dialog
-    .getByLabel("Reason code (at least 2 characters)")
-    .fill("VERIFIED");
+  await expect(
+    dialog.getByLabel("Reason code (at least 2 characters)"),
+  ).toHaveCount(0);
   await dialog.getByRole("button", { name: "Approve verification" }).click();
   await expect(dialog).toBeHidden();
   expect(decision).toMatchObject({ reason_code: "VERIFIED" });

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   api,
   dateTime,
@@ -116,7 +117,10 @@ export function reviewDecision(
   actions: Actions,
   item: Verification,
   decision: "approve" | "reject" | "request-resubmission",
+  /** Called once the decision is saved, so the list can drop the card before the reload lands. */
+  onDecided?: (verificationId: string) => void,
 ) {
+  const approve = decision === "approve";
   const title =
     decision === "approve"
       ? "Approve verification"
@@ -132,18 +136,25 @@ export function reviewDecision(
         review the evidence separately before deciding.
       </p>
     ),
+    // Approving needs no reason; the backend still wants a code, so it gets "VERIFIED".
     fields: [
-      {
-        name: "reason_code",
-        label: "Reason code (at least 2 characters)",
-        required: true,
-      },
+      ...(approve
+        ? []
+        : [
+            {
+              name: "reason_code",
+              label: "Reason code (at least 2 characters)",
+              required: true,
+            },
+          ]),
       { name: "note", label: "Review note" },
       { name: "expiry_date", label: "Expiry date (optional)", type: "date" },
     ],
     submitLabel: title,
     submit: async (form) => {
-      const reason = String(form.get("reason_code") || "").trim();
+      const reason = approve
+        ? "VERIFIED"
+        : String(form.get("reason_code") || "").trim();
       if (reason.length < 2 || reason.length > 64)
         throw new Error("Enter a reason code of 2 to 64 characters.");
       const note = String(form.get("note") || "").trim();
@@ -153,6 +164,7 @@ export function reviewDecision(
         ...(note ? { note } : {}),
         ...(expiry ? { expiry_date: expiry } : {}),
       });
+      onDecided?.(item.verification_id);
       actions.refresh();
       actions.notify("Verification decision saved.");
     },
@@ -391,6 +403,8 @@ export function DriverReviewPanel({
     `/admin/drivers/${encodeURIComponent(driverId)}/verification`,
     "/admin/verifications/pending",
   ]);
+  const [doneIds, setDoneIds] = useState<string[]>([]);
+  const onDecided = (id: string) => setDoneIds((ids) => [...ids, id]);
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
   const [review, queue] = state.data;
@@ -401,10 +415,12 @@ export function DriverReviewPanel({
       document.vehicle_id ? [document.vehicle_id] : [],
     ),
   ]);
-  const pending = queue.filter((item) =>
-    item.subject === "DRIVER"
-      ? item.subject_id === driverId
-      : vehicleIds.has(item.subject_id),
+  const pending = queue.filter(
+    (item) =>
+      !doneIds.includes(item.verification_id) &&
+      (item.subject === "DRIVER"
+        ? item.subject_id === driverId
+        : vehicleIds.has(item.subject_id)),
   );
   const submitted = ["SUBMITTED", "UNDER_REVIEW"].includes(
     review.onboarding_status,
@@ -510,16 +526,20 @@ export function DriverReviewPanel({
           dateTime(item.requested_at),
           <div className="row-actions" key={item.verification_id}>
             <TextButton
-              onClick={() => reviewDecision(actions, item, "approve")}
+              onClick={() =>
+                reviewDecision(actions, item, "approve", onDecided)
+              }
             >
               Approve
             </TextButton>
-            <TextButton onClick={() => reviewDecision(actions, item, "reject")}>
+            <TextButton
+              onClick={() => reviewDecision(actions, item, "reject", onDecided)}
+            >
               Reject
             </TextButton>
             <TextButton
               onClick={() =>
-                reviewDecision(actions, item, "request-resubmission")
+                reviewDecision(actions, item, "request-resubmission", onDecided)
               }
             >
               Request resubmission

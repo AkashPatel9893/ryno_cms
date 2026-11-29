@@ -1,5 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import {
   dateTime,
   label,
@@ -57,12 +58,22 @@ export function DriverSidePanel({
   const review = state.data?.[0];
   const name = driverName(driver);
   const bank = review?.bank_accounts[0];
-  const vehicleIds = new Set(review?.vehicles.map((v) => v.id));
+  // Assigned vehicles, plus a fleet owner's vehicles known from their papers (as in Full review).
+  const vehicleIds = new Set([
+    ...(review?.vehicles.map((v) => v.id) ?? []),
+    ...(review?.vehicle_documents.flatMap((d) =>
+      d.vehicle_id ? [d.vehicle_id] : [],
+    ) ?? []),
+  ]);
+  const [decided, setDecided] = useState<string[]>([]);
+  const onDecided = (id: string) => setDecided((ids) => [...ids, id]);
   const checks =
-    state.data?.[1].filter((v) =>
-      v.subject === "DRIVER"
-        ? v.subject_id === driver.id
-        : vehicleIds.has(v.subject_id),
+    state.data?.[1].filter(
+      (v) =>
+        !decided.includes(v.verification_id) &&
+        (v.subject === "DRIVER"
+          ? v.subject_id === driver.id
+          : vehicleIds.has(v.subject_id)),
     ) ?? [];
   const documents = review
     ? [...review.documents, ...review.vehicle_documents]
@@ -198,14 +209,18 @@ export function DriverSidePanel({
                   <button
                     type="button"
                     className="button primary drivers-small"
-                    onClick={() => reviewDecision(actions, c, "approve")}
+                    onClick={() =>
+                      reviewDecision(actions, c, "approve", onDecided)
+                    }
                   >
                     Approve
                   </button>
                   <button
                     type="button"
                     className="dash-button"
-                    onClick={() => reviewDecision(actions, c, "reject")}
+                    onClick={() =>
+                      reviewDecision(actions, c, "reject", onDecided)
+                    }
                   >
                     Reject
                   </button>
