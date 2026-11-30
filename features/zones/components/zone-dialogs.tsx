@@ -15,6 +15,8 @@ export type VehicleType = {
   cargo_width_cm: number | null;
   cargo_height_cm: number | null;
   sort_order: number;
+  /** Shown first and larger in the customer app. Missing until the backend supports it. */
+  is_recommended?: boolean;
   /** False means activating the type is refused until pricing is set up. */
   has_active_pricing: boolean;
 };
@@ -88,12 +90,27 @@ export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
         type: "number",
         value: String(vehicle.sort_order),
       },
+      {
+        name: "is_recommended",
+        label: "Recommended (shown first and larger in the customer app)",
+        options: [
+          { value: "no", label: "No" },
+          { value: "yes", label: "Yes" },
+        ],
+        value: vehicle.is_recommended ? "yes" : "no",
+      },
     ],
     submitLabel: "Save changes",
     submit: async (form) => {
       const displayName = String(form.get("display_name") || "").trim();
       const payload = Number(form.get("max_payload_kg"));
       const sortOrder = Number(form.get("sort_order"));
+      const recommended = form.get("is_recommended") === "yes";
+      const backendHasRecommended = "is_recommended" in vehicle;
+      if (recommended && !backendHasRecommended)
+        throw new Error(
+          "The backend cannot save Recommended yet. It is listed in BACKEND_TODO.md.",
+        );
       if (!displayName || displayName.length > 100)
         throw new Error("Enter a display name of up to 100 characters.");
       if (!Number.isFinite(payload) || payload <= 0)
@@ -117,6 +134,7 @@ export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
           cargo_width_cm: size("cargo_width_cm"),
           cargo_height_cm: size("cargo_height_cm"),
           sort_order: sortOrder,
+          ...(backendHasRecommended ? { is_recommended: recommended } : {}),
         }),
       });
       actions.refresh();

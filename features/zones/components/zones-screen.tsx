@@ -493,7 +493,10 @@ function VehicleTypes({ actions }: { actions: Actions }) {
                 </td>
                 <td>
                   <strong>{v.display_name}</strong>
-                  <small>{label(v.category)}</small>
+                  <small>
+                    {label(v.category)}
+                    {v.is_recommended ? " · Recommended" : ""}
+                  </small>
                 </td>
                 <td>
                   <code className="customers-code">{v.code}</code>
