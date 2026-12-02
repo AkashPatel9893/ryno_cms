@@ -65,11 +65,68 @@ type Vehicle = {
   /** Needed to approve the assignment; the vehicle id is not accepted there. */
   assignment_id?: string | null;
   registration_number: string;
-  make: string;
-  model: string;
+  /** Null until filled: the apps no longer ask for them (Ryno fills them from the RC). */
+  make: string | null;
+  model: string | null;
+  fuel_type: string | null;
+  /** make / model / fuel_type still unknown; non-empty blocks approval (VEHICLE_DETAILS_MISSING). */
+  missing_details?: string[];
   status: string;
   assignment_status: string;
 };
+
+const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "ELECTRIC", "LPG", "HYBRID"];
+
+/** Fills or corrects make, model and fuel type from the RC; only changed fields are sent. */
+function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
+  actions.dialog({
+    title: `Vehicle details · ${vehicle.registration_number}`,
+    body: (
+      <p className="muted">
+        Copy them from the RC. Drivers no longer type them, so a vehicle
+        can&apos;t be approved or go online until they are filled. The fuel
+        decides whether PUC is required (not for electric).
+      </p>
+    ),
+    fields: [
+      { name: "make", label: "Make", value: vehicle.make ?? "" },
+      { name: "model", label: "Model", value: vehicle.model ?? "" },
+      {
+        name: "fuel_type",
+        label: "Fuel type",
+        value: vehicle.fuel_type ?? "",
+        options: [
+          { value: "", label: "Choose…" },
+          ...FUEL_TYPES.map((fuel) => ({ value: fuel, label: label(fuel) })),
+        ],
+      },
+      {
+        name: "reason",
+        label: "Reason (at least 3 characters)",
+        required: true,
+      },
+    ],
+    submitLabel: "Save details",
+    submit: async (form) => {
+      const reason = String(form.get("reason") || "").trim();
+      if (reason.length < 3)
+        throw new Error("Enter a reason of at least 3 characters.");
+      const body: Record<string, string> = {};
+      for (const name of ["make", "model", "fuel_type"] as const) {
+        const value = String(form.get(name) || "").trim();
+        if (value && value !== (vehicle[name] ?? "")) body[name] = value;
+      }
+      if (Object.keys(body).length === 0)
+        throw new Error("Change at least one of make, model or fuel type.");
+      await api(`/admin/vehicles/${vehicle.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ ...body, reason }),
+      });
+      actions.refresh();
+      actions.notify("Vehicle details saved.");
+    },
+  });
+}
 export type DriverReview = {
   driver_number: string;
   onboarding_status: string;
@@ -490,7 +547,30 @@ export function DriverReviewPanel({
           "Action",
         ]}
         rows={review.vehicles.map((vehicle) => [
-          `${vehicle.make} ${vehicle.model}`,
+          <div key="details">
+            {[
+              vehicle.make,
+              vehicle.model,
+              vehicle.fuel_type && label(vehicle.fuel_type),
+            ]
+              .filter(Boolean)
+              .join(" · ") || "—"}
+            {vehicle.missing_details?.length ? (
+              <>
+                {" "}
+                <Badge>Details missing</Badge>
+              </>
+            ) : null}
+            <div>
+              <TextButton
+                onClick={() => vehicleDetailsDialog(actions, vehicle)}
+              >
+                {vehicle.missing_details?.length
+                  ? "Fill details"
+                  : "Edit details"}
+              </TextButton>
+            </div>
+          </div>,
           vehicle.registration_number,
           label(vehicle.status),
           label(vehicle.assignment_status),

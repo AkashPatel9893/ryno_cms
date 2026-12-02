@@ -55,6 +55,16 @@ Every admin API in the live spec has a screen, except these, on purpose:
 - There is no admin list of payouts. A payout stuck at the bank raises a `PAYOUT_NEEDS_ATTENTION`
   alert (`related_entity_type` `driver_payout`), and the Payouts tab lists those alerts.
 
+### Vehicle details
+
+- The apps no longer ask for make, model and fuel type. In a driver's review, the Vehicles table
+  shows "Details missing" until staff fill them from the RC with Fill details
+  (`PATCH /admin/vehicles/{id}`, with a reason; only changed fields are sent). Until then the
+  vehicle can't be approved or go online (`VEHICLE_DETAILS_MISSING`). The fuel decides whether PUC
+  is needed.
+- A fleet owner's vehicle with no driver yet is not in that table (the review lists only assigned
+  vehicles), so it can't be filled from here yet.
+
 ### Live map
 
 - Leaflet with OpenStreetMap tiles: free and no key, fine for a few staff. If many people use it
@@ -148,7 +158,7 @@ stuck payout (they move money).
 ## Open work
 
 - Document photos read "unavailable" in KYC review: the backend does not return `https://` links
-  (backend items 6 and O2).
-- "Approve assignment" shows only when the backend sends `assignment_id` (backend item O7).
+  (BACKEND_TODO B6).
+- "Approve assignment" shows only when the backend sends `assignment_id` (BACKEND_TODO B32).
 - Approving a document asks no reason code; the CMS sends `VERIFIED` because the backend requires
   one. Reject and resubmission still ask for it. A decided card leaves the pending list at once.
