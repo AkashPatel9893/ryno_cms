@@ -289,6 +289,23 @@ function blockingChecks(details: unknown): string[] {
   return Array.from(new Set(lines.filter(Boolean)));
 }
 
+/** What the admin should do next, from the backend's reason codes. */
+function nextStepHint(details: unknown): string {
+  const raw = JSON.stringify(details ?? "");
+  const hints: string[] = [];
+  // The driver app registers the vehicle without make, model and fuel; only an admin can fill them.
+  if (raw.includes("VEHICLE_DETAILS_MISSING"))
+    hints.push(
+      "Fill the vehicle's make, model and fuel type with “Fill details” under Vehicles",
+    );
+  const otherReasons = blockingChecks(details).filter(
+    (line) => line !== "vehicle details missing",
+  );
+  if (otherReasons.length > 0 || hints.length === 0)
+    hints.push("Decide the pending documents");
+  return `${hints.join(", then ")} first.`;
+}
+
 export function onboardingDecision(
   actions: Actions,
   driverId: string,
@@ -328,7 +345,7 @@ export function onboardingDecision(
         );
         if (blockers.length === 0) throw error;
         throw new Error(
-          `${error instanceof Error ? error.message : "Request failed"}: ${blockers.join("; ")}. Decide the pending documents first.`,
+          `${error instanceof Error ? error.message : "Request failed"}: ${blockers.join("; ")}. ${nextStepHint(error instanceof RequestError ? error.details : null)}`,
         );
       }
       actions.refresh();
