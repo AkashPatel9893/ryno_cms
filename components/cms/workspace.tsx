@@ -38,6 +38,7 @@ import {
 import { setSignedIn } from "@/lib/store/session-slice";
 import { RecordDetail } from "@/components/cms/ui";
 import { Spinner } from "@/components/ui/spinner";
+import { useSupportLive } from "@/features/support/live";
 import { PageSkeleton } from "@/components/cms/loading-state";
 
 /**
@@ -231,6 +232,8 @@ export default function Workspace({
     [{ user: Row; server_time: string; markets: Row[]; roles?: string[] }]
   >(["/admin/workspace"], signedIn);
   const alerts = useApi<[Page<Row>]>(["/admin/alerts?limit=10"], signedIn);
+  // Support inbox and live-chat queue sockets; keeps the sidebar's ticket count live too.
+  useSupportLive(signedIn);
   const currentUser = context.data?.[0].user;
   function notify(message: string) {
     setToast(message);

@@ -9,6 +9,7 @@ import {
   type VehicleType,
 } from "./fare-card-editor";
 import { SurgeRules, TipSettings } from "./surge-and-tips";
+import { BookingLists } from "./booking-lists";
 
 export function PricingScreen({ actions }: ScreenProps) {
   const state = useApi<[Market[], VehicleType[]]>([
@@ -94,6 +95,7 @@ export function PricingScreen({ actions }: ScreenProps) {
             />
             <TipSettings market={market} actions={actions} />
           </div>
+          <BookingLists market={market} vehicle={vehicle} actions={actions} />
         </>
       ) : (
         <p className="dash-empty">Add a market and a vehicle type first.</p>

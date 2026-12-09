@@ -3568,6 +3568,22 @@ html:not(.dark) .dash-button.drivers-danger {
   color: var(--muted);
   font-size: 12px;
 }
+.docs-group {
+  margin-top: 10px;
+}
+.docs-group + .docs-group {
+  margin-top: 16px;
+}
+.docs-group h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.docs-group h4 small {
+  display: inline;
+  color: var(--muted);
+  font-weight: 400;
+}
 .drivers-invite {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4996,4 +5012,123 @@ html:not(.dark) .zones-invalid {
   .skel-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.support-live,
+.support-row-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Pricing: booking notes and restricted items */
+.booking-lists {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+.booking-lists-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.booking-lists-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.booking-lists-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.booking-lists-pickers label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.booking-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.booking-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.booking-list li:first-child {
+  border-top: 0;
+}
+.booking-list p {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+}
+.booking-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.booking-list li.is-hidden p {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.booking-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+.booking-preview h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.booking-preview ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.booking-preview .drivers-hint {
+  grid-column: 1 / -1;
+}
+
+/* Marketing: app content */
+.pricing-body.how-it-works {
+  grid-template-columns: minmax(0, 760px);
+}
+.content-form > .dash-button {
+  justify-self: start;
+}
+.content-form {
+  display: grid;
+  gap: 12px;
+}
+.content-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.content-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+}
+.content-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.content-steps textarea {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  font-family: inherit;
 }

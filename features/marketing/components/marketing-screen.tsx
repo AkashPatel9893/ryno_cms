@@ -17,6 +17,7 @@ import {
 } from "@/lib/cms/client";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard, KpiRow } from "@/components/cms/ops-ui";
+import { HowItWorks } from "./how-it-works";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
 import { campaignDialog, uploadCreativeAsset } from "./marketing-dialogs";
 
@@ -44,7 +45,13 @@ type Summary = Aggregate<{
   coupon_redemptions: number;
 }>;
 
-const tabs = ["Coupons", "Campaigns", "Creative library", "Referrals"] as const;
+const tabs = [
+  "Coupons",
+  "Campaigns",
+  "Creative library",
+  "Referrals",
+  "App content",
+] as const;
 type Tab = (typeof tabs)[number];
 
 export function MarketingScreen({ period, actions }: ScreenProps) {
@@ -97,6 +104,7 @@ export function MarketingScreen({ period, actions }: ScreenProps) {
       )}
       {tab === "Creative library" && <Creatives actions={actions} />}
       {tab === "Referrals" && <Referrals actions={actions} />}
+      {tab === "App content" && <HowItWorks actions={actions} />}
     </div>
   );
 }

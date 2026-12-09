@@ -6,6 +6,7 @@ import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import { TicketPanel } from "./ticket-panel";
+import { QUEUE_PATH, markReplySeen, useSupportLiveState } from "../live";
 
 export type SupportTicket = {
   id: string;
@@ -36,7 +37,7 @@ type Inbox = {
   total_count: number;
   status_counts: Record<string, number>;
 };
-type QueueItem = {
+export type QueueItem = {
   id: string;
   ticket_number: string;
   order_id: string | null;
@@ -78,10 +79,12 @@ type Tab = (typeof tabs)[number];
 export function SupportScreen({ actions }: ScreenProps) {
   const [tab, setTab] = useState<Tab>("Ticket inbox");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const live = useSupportLiveState();
+  // The queue socket keeps this current; poll only while it is down.
   const queue = useApi<[QueueItem[]]>(
-    ["/admin/support/chats/queue"],
+    [QUEUE_PATH],
     true,
-    15_000,
+    live.queue === "live" ? undefined : 15_000,
   );
   const me = useApi<[Workspace]>(["/admin/workspace"]);
   const waiting = queue.data?.[0].length ?? 0;
@@ -104,11 +107,14 @@ export function SupportScreen({ actions }: ScreenProps) {
             </button>
           ))}
         </div>
-        {waiting > 0 && (
-          <span className="order-pill wait safety-counts">
-            {waiting} waiting in chat
-          </span>
-        )}
+        <span className="support-live">
+          {waiting > 0 && (
+            <span className="order-pill wait safety-counts">
+              {waiting} waiting in chat
+            </span>
+          )}
+          <LivePill status={live.inbox} />
+        </span>
       </div>
 
       {tab === "Ticket inbox" ? (
@@ -122,6 +128,7 @@ export function SupportScreen({ actions }: ScreenProps) {
         <ChatQueue
           rows={queue.data?.[0]}
           error={queue.error}
+          live={live.queue === "live"}
           actions={actions}
           onClaimed={(id) => {
             setSelectedId(id);
@@ -167,8 +174,14 @@ function TicketInbox({
     if (v) params.set(k, v);
   const inbox = useApi<[Inbox]>([`/admin/support/inbox?${params}`]);
   const data = inbox.data?.[0];
+  const { replied } = useSupportLiveState();
   const current =
     data?.items.find((t) => t.id === selectedId) ?? data?.items[0] ?? null;
+  // Opening a ticket clears its "new reply" mark, also when a reply arrives while it is open.
+  const currentId = current?.id;
+  useEffect(() => {
+    if (currentId) markReplySeen(currentId);
+  }, [currentId, replied]);
   const reset = () => setCursors([""]);
 
   return (
@@ -261,12 +274,17 @@ function TicketInbox({
                       <strong>
                         {t.ticket_number} · {t.subject}
                       </strong>
-                      <span
-                        className={
-                          "order-pill " + (priorityTone[t.priority] ?? "")
-                        }
-                      >
-                        {label(t.priority)}
+                      <span className="support-row-pills">
+                        {replied.has(t.id) && (
+                          <span className="order-pill good">New reply</span>
+                        )}
+                        <span
+                          className={
+                            "order-pill " + (priorityTone[t.priority] ?? "")
+                          }
+                        >
+                          {label(t.priority)}
+                        </span>
                       </span>
                     </span>
                     <small>
@@ -316,14 +334,32 @@ function TicketInbox({
   );
 }
 
+function LivePill({ status }: { status: string }) {
+  if (status === "off") return null;
+  return (
+    <span
+      className={"order-pill " + (status === "live" ? "good" : "wait")}
+      title={
+        status === "live"
+          ? "New tickets and replies appear without refreshing."
+          : "Reconnecting to live updates…"
+      }
+    >
+      {status === "live" ? "Live" : "Reconnecting…"}
+    </span>
+  );
+}
+
 function ChatQueue({
   rows,
   error,
+  live,
   actions,
   onClaimed,
 }: {
   rows: QueueItem[] | undefined;
   error: string | null;
+  live: boolean;
   actions: Actions;
   onClaimed: (id: string) => void;
 }) {
@@ -342,7 +378,11 @@ function ChatQueue({
   return (
     <DashCard
       title="Waiting for an agent"
-      sub="Customers and drivers who asked for a person in live chat. Refreshes every 15 seconds."
+      sub={
+        live
+          ? "Customers and drivers who asked for a person in live chat. Updates live."
+          : "Customers and drivers who asked for a person in live chat. Refreshes every 15 seconds."
+      }
       action={
         <button
           type="button"

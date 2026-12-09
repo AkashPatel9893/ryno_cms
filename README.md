@@ -15,6 +15,12 @@ pnpm dev --port 3000
   `https://54-252-167-25.sslip.io`. **Treat it as production**: real riders, real money.
 - The browser only calls `/api/v1/*` on this app. `app/api/v1/[[...path]]/route.ts` forwards it to
   the backend, so there is no CORS setup.
+- Live updates use WebSockets, which that proxy can't carry, so the browser connects to the backend directly at
+  `NEXT_PUBLIC_BACKEND_WS_URL` (`wss://…` for the AWS server, `ws://localhost:8000` locally; it defaults to the AWS
+  server). Today only Support is live: `/ws/admin/support/inbox` (tickets, replies, counts, the sidebar badge) and
+  `/ws/admin/support/queue` (live-chat queue), kept open by `useSupportLive` in the workspace. They need
+  `support.manage`; without it the sockets stay off and the screens fall back to refresh and 15-second polling.
+  `lib/cms/live-socket.ts` handles the auth message, ping, reconnect and token renewal for any future socket.
 - Staff sign in with phone and password (`POST /auth/admin/login`). Everyone signs in themselves.
 - Live API docs: `https://54-252-167-25.sslip.io/docs`.
 
@@ -28,24 +34,24 @@ npx tsc --noEmit && npx eslint features components app lib && npx prettier --che
 
 ## Screens
 
-| Menu               | Route         | What staff do there                                                                                                     |
-| ------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Dashboard          | `/`           | The period at a glance, alerts, zones right now, documents expiring soon, new web enquiries                             |
-| Live map           | `/live-map`   | Map of drivers, waiting orders, SOS and zones; active trips; assign or redispatch                                       |
-| Orders             | `/orders`     | Order register, order detail, cancel, reassign, refunds and the refund queue, invoice                                   |
-| Safety             | `/safety`     | Incidents and SOS (owner, response steps, notes, close, open on live map) and goods claims (approve, partly, reject)    |
-| Support            | `/support`    | Ticket inbox, chat queue, replies and internal notes                                                                    |
-| Drivers & KYC      | `/partners`   | Rider counts, all drivers, applications, document review (approve, reject, fix expiry), expiring documents, invitations |
-| Zones & vehicles   | `/zones`      | Markets, zones (create, edit, change shape, drivers online now), vehicle types and their images                         |
-| Rider incentives   | `/incentives` | Incentive programmes (create, edit, start, end), payouts to riders (read only), partner rewards                         |
-| Pricing            | `/pricing`    | Fare rules (edit, preview, publish), surge rules, tip settings                                                          |
-| Payments & reports | `/payments`   | Collections, finance statement, payouts (run, fix stuck ones), reconciliation, audit history                            |
-| Customers          | `/customers`  | Customers with a side panel, business accounts (credit, GSTIN), web enquiries                                           |
-| Marketing          | `/marketing`  | Coupons, campaigns, creative library, referrals (read only)                                                             |
-| Analytics          | `/analytics`  | Revenue, demand, dispatch speed, customers, drivers, areas, ratings, cancellations                                      |
-| Staff              | `/staff`      | Staff, roles and permissions, password reset, staff activity                                                            |
-| Business rules     | `/settings`   | Platform settings for all markets or one market: change or reset                                                        |
-| Data import/export | `/data`       | Templates, imports (validate, commit), exports                                                                          |
+| Menu               | Route         | What staff do there                                                                                                                                  |
+| ------------------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dashboard          | `/`           | The period at a glance, alerts, zones right now, documents expiring soon, new web enquiries                                                          |
+| Live map           | `/live-map`   | Map of drivers, waiting orders, SOS and zones; active trips; assign or redispatch                                                                    |
+| Orders             | `/orders`     | Order register, order detail, cancel, reassign, refunds and the refund queue, invoice                                                                |
+| Safety             | `/safety`     | Incidents and SOS (owner, response steps, notes, close, open on live map) and goods claims (approve, partly, reject)                                 |
+| Support            | `/support`    | Ticket inbox, chat queue, replies and internal notes                                                                                                 |
+| Drivers & KYC      | `/partners`   | Rider counts, all drivers, applications, document review (approve, reject, fix expiry), expiring documents, invitations                              |
+| Zones & vehicles   | `/zones`      | Markets, zones (create, edit, change shape, drivers online now), vehicle types and their images                                                      |
+| Rider incentives   | `/incentives` | Incentive programmes (create, edit, start, end), payouts to riders (read only), partner rewards                                                      |
+| Pricing            | `/pricing`    | Fare rules (edit, preview, publish), surge rules, tip settings, booking notes and restricted items (per language and vehicle, with customer preview) |
+| Payments & reports | `/payments`   | Collections, finance statement, payouts (run, fix stuck ones), reconciliation, audit history                                                         |
+| Customers          | `/customers`  | Customers with a side panel, business accounts (credit, GSTIN), web enquiries                                                                        |
+| Marketing          | `/marketing`  | Coupons, campaigns, creative library, referrals (read only), App content (the customer app's "How it works" steps)                                   |
+| Analytics          | `/analytics`  | Revenue, demand, dispatch speed, customers, drivers, areas, ratings, cancellations                                                                   |
+| Staff              | `/staff`      | Staff, roles and permissions, password reset, staff activity                                                                                         |
+| Business rules     | `/settings`   | Platform settings for all markets or one market: change or reset                                                                                     |
+| Data import/export | `/data`       | Templates, imports (validate, commit), exports                                                                                                       |
 
 Every admin API in the live spec has a screen, except these, on purpose:
 

@@ -18,6 +18,7 @@ import {
   Table,
   TextButton,
 } from "@/components/cms/ui";
+import { documentGroups } from "./document-groups";
 
 export type Verification = {
   verification_id: string;
@@ -69,7 +70,7 @@ type Vehicle = {
   make: string | null;
   model: string | null;
   fuel_type: string | null;
-  /** make / model / fuel_type still unknown; non-empty blocks approval (VEHICLE_DETAILS_MISSING). */
+  /** make / model / fuel_type still unknown; information only, never blocks approval. */
   missing_details?: string[];
   status: string;
   assignment_status: string;
@@ -501,7 +502,7 @@ export function DriverReviewPanel({
   );
   // An approved or rejected application has no further onboarding decision.
   const decided = ["APPROVED", "REJECTED"].includes(review.onboarding_status);
-  const documents = [...review.documents, ...review.vehicle_documents];
+  const groups = documentGroups(review);
   return (
     <Panel
       title={`Verification · ${driverName}`}
@@ -533,17 +534,26 @@ export function DriverReviewPanel({
         review if a link has expired.
       </p>
       <h3>Documents</h3>
-      <Table
-        heads={["Document", "Reference", "Expiry", "Images", "Status"]}
-        rows={documents.map((doc) => [
-          label(doc.document_type),
-          doc.identifier_masked || "—",
-          doc.expiry_date || "—",
-          <DocumentImages key={`${doc.id}-img`} doc={doc} />,
-          <Badge key={doc.id}>{label(doc.verification_status)}</Badge>,
-        ])}
-        empty="No documents submitted."
-      />
+      {groups.length === 0 && <p className="muted">No documents submitted.</p>}
+      {groups.map((group) => (
+        <section key={group.key} className="docs-group">
+          <h4>
+            {group.title}
+            {group.sub && <small> · {group.sub}</small>}
+          </h4>
+          <Table
+            heads={["Document", "Reference", "Expiry", "Images", "Status"]}
+            rows={group.documents.map((doc) => [
+              label(doc.document_type),
+              doc.identifier_masked || "—",
+              doc.expiry_date || "—",
+              <DocumentImages key={`${doc.id}-img`} doc={doc} />,
+              <Badge key={doc.id}>{label(doc.verification_status)}</Badge>,
+            ])}
+            empty="No documents submitted."
+          />
+        </section>
+      ))}
       <h3>Bank accounts</h3>
       <Table
         heads={["Holder", "Account", "Status"]}

@@ -23,6 +23,7 @@ import {
   driverName,
   type Driver,
 } from "./driver-pills";
+import { documentGroups } from "./document-groups";
 
 const docTone: Record<string, string> = {
   VERIFIED: "good",
@@ -75,9 +76,7 @@ export function DriverSidePanel({
           ? v.subject_id === driver.id
           : vehicleIds.has(v.subject_id)),
     ) ?? [];
-  const documents = review
-    ? [...review.documents, ...review.vehicle_documents]
-    : [];
+  const groups = review ? documentGroups(review) : [];
 
   return (
     <div className="order-side">
@@ -163,31 +162,40 @@ export function DriverSidePanel({
       <DashCard title="Documents">
         {!review ? (
           <p className="dash-empty">{state.error ?? "Loading…"}</p>
-        ) : documents.length === 0 ? (
+        ) : groups.length === 0 ? (
           <p className="dash-empty">No documents uploaded.</p>
         ) : (
-          <ul className="drivers-docs">
-            {documents.map((doc) => (
-              <li key={doc.id}>
-                <div>
-                  <strong>{label(doc.document_type)}</strong>
-                  <small>
-                    {doc.expiry_date
-                      ? `expires ${doc.expiry_date}`
-                      : "no expiry"}{" "}
-                    · <DocumentImages doc={doc} />
-                  </small>
-                </div>
-                <span
-                  className={
-                    "order-pill " + (docTone[doc.verification_status] ?? "wait")
-                  }
-                >
-                  {label(doc.verification_status)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          groups.map((group) => (
+            <section key={group.key} className="docs-group">
+              <h4>
+                {group.title}
+                {group.sub && <small> · {group.sub}</small>}
+              </h4>
+              <ul className="drivers-docs">
+                {group.documents.map((doc) => (
+                  <li key={doc.id}>
+                    <div>
+                      <strong>{label(doc.document_type)}</strong>
+                      <small>
+                        {doc.expiry_date
+                          ? `expires ${doc.expiry_date}`
+                          : "no expiry"}{" "}
+                        · <DocumentImages doc={doc} />
+                      </small>
+                    </div>
+                    <span
+                      className={
+                        "order-pill " +
+                        (docTone[doc.verification_status] ?? "wait")
+                      }
+                    >
+                      {label(doc.verification_status)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
         )}
       </DashCard>
 
