@@ -28,3 +28,12 @@ Retain qualifying friction even if it is later fixed or worked around; record th
 Before the final response, run one reporting pass. If candidates remain, from this file's directory run `npx --no-install next internal agent-feedback-instructions` once without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
 
 <!-- END:nextjs-agent-feedback -->
+
+## Mandatory Checkpoint Logging (`../checkpoint.md`)
+
+Every agent, subagent, or API working in this repository **MUST** maintain shared context in `/Users/akash/Desktop/main/ryno/checkpoint.md` (`../checkpoint.md`):
+
+- **Read first:** Check `../checkpoint.md` before starting work for recent cross-repo context and API/schema updates.
+- **Always log your work:** Before finishing, pausing, or handing off, append a new entry (`CP-YYYYMMDD-NNN`) at the bottom of `../checkpoint.md` (summary, files touched, API/contract impact, verification run, handoff notes).
+- **Strict append-only — never edit others' work:** Always **add** a new entry at the bottom. **NEVER edit, rewrite, reorder, or delete** any entry not authored by you in the same session (to follow up on or supersede another agent's entry, append a new entry referencing `Follows up on: CP-...`).
+- **No secrets or PII** in `../checkpoint.md`.
