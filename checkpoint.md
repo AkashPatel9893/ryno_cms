@@ -302,3 +302,18 @@
   - `PW_CHANNEL=chrome NO_PROXY=127.0.0.1,localhost npx playwright test --workers=1` → **PASS (`22/22` passed)**
   - `pnpm audit` → **PASS (`0` vulnerabilities)**
 - **Open Blockers / Handoff Notes:** None (held major upgrades `motion@15`, `react-day-picker@10`, `eslint@10`, `typescript@7` for future dedicated migrations).
+
+---
+
+## CP-20261212-008 — Dropdown Arrow Tiled / Missing After Base-Layer Move
+
+- **Timestamp:** 2026-12-12 19:30 IST
+- **Agent / API / Author:** Claude Code (Opus 5.5)
+- **Branch:** `main`
+- **Status:** `DONE`
+- **Follows up on:** commit `3f0e839` (CSS moved into `@layer base`)
+- **Work Summary:** The `select:not([multiple]):not([size])` arrow rule had moved into `@layer base`, so unlayered page rules using the `background:` shorthand (`.zones-form select`, `.live-reason select`, `.orders-filters select`, …) reset its repeat/position/size. In dark mode the arrow image tiled across the whole box; in light mode those dropdowns lost the arrow. Moved only that rule back out of the layer (its selector is more specific, so it wins again). Checked on Zones and Live map in dark and light: `no-repeat`, one arrow at the right.
+- **Files Touched / Created:** `app/globals.css`, `checkpoint.md`. Also changed one separator `***` to `---` above CP-20261212-007 (separator only, no entry text) so the pre-commit Prettier check passes.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** tsc, lint, format:check PASS. Playwright 21/22 on the first run (`zones-and-security.spec.ts` security-headers test timed out while an Android build was using the CPU), then that test PASS on re-run.
+- **Open Blockers / Handoff Notes:** Not committed.
