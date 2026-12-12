@@ -1,16 +1,107 @@
-const BACKEND_BASE = (
-  process.env.BACKEND_API_URL || "https://54-252-167-25.sslip.io"
-).replace(/\/+$/, "");
+import {
+  backendUnavailableResponse,
+  getBackendBase,
+} from "@/lib/server/backend";
+
+const ALLOWED_FIRST_SEGMENTS = new Set([
+  "admin",
+  "auth",
+  "config",
+  "payments",
+  "trips",
+  "vehicle-types",
+  "public",
+]);
+
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c)/i;
 
 type Context = { params: Promise<{ path?: string[] }> };
+
+function validateProxyPath(
+  rawPathname: string,
+  segments: string[],
+): Response | null {
+  if (
+    !segments.length ||
+    CONTROL_CHAR_RE.test(rawPathname) ||
+    ENCODED_TRAVERSAL_RE.test(rawPathname) ||
+    rawPathname.includes("..") ||
+    rawPathname.includes("\\")
+  ) {
+    return Response.json(
+      { code: "INVALID_PATH", message: "Invalid API path." },
+      { status: 400 },
+    );
+  }
+
+  for (const segment of segments) {
+    if (
+      !segment ||
+      segment === "." ||
+      segment === ".." ||
+      segment.includes("..") ||
+      segment.includes("/") ||
+      segment.includes("\\") ||
+      CONTROL_CHAR_RE.test(segment) ||
+      ENCODED_TRAVERSAL_RE.test(segment)
+    ) {
+      return Response.json(
+        { code: "INVALID_PATH", message: "Invalid API path." },
+        { status: 400 },
+      );
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return Response.json(
+        { code: "INVALID_PATH", message: "Invalid API path." },
+        { status: 400 },
+      );
+    }
+    if (
+      !decoded ||
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("..") ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      CONTROL_CHAR_RE.test(decoded) ||
+      ENCODED_TRAVERSAL_RE.test(decoded)
+    ) {
+      return Response.json(
+        { code: "INVALID_PATH", message: "Invalid API path." },
+        { status: 400 },
+      );
+    }
+  }
+
+  if (!ALLOWED_FIRST_SEGMENTS.has(segments[0])) {
+    return Response.json(
+      { code: "PATH_NOT_ALLOWED", message: "API route is not permitted." },
+      { status: 403 },
+    );
+  }
+
+  return null;
+}
 
 async function route(request: Request, context: Context) {
   const { path = [] } = await context.params;
   const requestUrl = new URL(request.url);
-  const targetUrl = `${BACKEND_BASE}/api/v1/${path.join("/")}${requestUrl.search}`;
+  const pathError = validateProxyPath(requestUrl.pathname, path);
+  if (pathError) return pathError;
+
+  const encodedPath = path
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  const targetUrl = `${getBackendBase()}/api/v1/${encodedPath}${requestUrl.search}`;
 
   const headers = new Headers(request.headers);
   headers.delete("host");
+  // Never leak BFF HttpOnly session cookies to the generic upstream API proxy.
+  headers.delete("cookie");
 
   const init: RequestInit = {
     method: request.method,
@@ -41,15 +132,8 @@ async function route(request: Request, context: Context) {
       statusText: backendResponse.statusText,
       headers: responseHeaders,
     });
-  } catch (err) {
-    return Response.json(
-      {
-        message: `FastAPI backend is offline or unreachable at ${BACKEND_BASE}. Please ensure the backend server is running.`,
-        code: "BACKEND_UNAVAILABLE",
-        error: err instanceof Error ? err.message : String(err),
-      },
-      { status: 503 },
-    );
+  } catch {
+    return backendUnavailableResponse();
   }
 }
 

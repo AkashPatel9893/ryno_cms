@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { ADMIN_TOKEN_STORAGE_KEY } from "@/lib/cms/auth";
+import { ADMIN_LOGOUT_SYNC_KEY, dropInMemorySession } from "@/lib/cms/auth";
 
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient());
@@ -15,7 +15,8 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       });
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === ADMIN_TOKEN_STORAGE_KEY && !event.newValue) {
+      if (event.key === ADMIN_LOGOUT_SYNC_KEY && event.newValue) {
+        dropInMemorySession();
         client.clear();
         window.dispatchEvent(new CustomEvent("ryno:admin_unauthorized"));
       }

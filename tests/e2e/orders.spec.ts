@@ -1,9 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { mockSignedInSession, mockWorkspacePayload } from "./helpers";
 
 test("filters orders and exports the matching selection", async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ryno_admin_access_token", "test-token"),
-  );
+  await mockSignedInSession(page);
   let exportedFilters: Record<string, string> | undefined;
   let exportedPeriod: { from_date: string; to_date: string } | undefined;
   await page.route("**/api/v1/admin/**", async (route) => {
@@ -11,11 +10,10 @@ test("filters orders and exports the matching selection", async ({ page }) => {
     const path = url.pathname;
     if (path.endsWith("/workspace"))
       return route.fulfill({
-        json: {
-          user: { name: "Test Admin" },
+        json: mockWorkspacePayload({
+          name: "Test Admin",
           server_time: "2026-01-01T00:00:00Z",
-          markets: [],
-        },
+        }),
       });
     if (path.endsWith("/alerts")) return route.fulfill({ json: { items: [] } });
     if (path.endsWith("/order-register/summary"))
@@ -57,10 +55,11 @@ test("filters orders and exports the matching selection", async ({ page }) => {
         body: "order_number\n",
       });
     return route.fulfill({
-      status: 404,
-      json: { message: "Unexpected endpoint" },
+      status: 503,
+      json: { message: "Unavailable in this test" },
     });
   });
+
   await page.goto("/orders");
   const search = page.getByRole("textbox", { name: "Search orders" });
   const trigger = page.getByRole("button", { name: /Reporting period/ });
@@ -113,6 +112,7 @@ test("filters orders and exports the matching selection", async ({ page }) => {
     from_date: "2026-05-01",
     to_date: "2026-05-31",
   });
+
   let releaseOrders!: () => void;
   const pendingOrders = new Promise<void>((resolve) => {
     releaseOrders = resolve;
@@ -128,24 +128,24 @@ test("filters orders and exports the matching selection", async ({ page }) => {
       },
     });
   });
-  await expect(page.getByText("Total bookings", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: /Delivered/ }).click();
+  await expect(page.getByText("All orders", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Delivered/ }).click();
   await expect(
-    page.getByRole("status", { name: "Loading data" }),
+    page.getByRole("status", { name: "Loading" }).first(),
   ).toBeVisible();
-  await expect(page.getByText("Total bookings", { exact: true })).toBeVisible();
+  await expect(page.getByText("All orders", { exact: true })).toBeVisible();
   releaseOrders();
-  await expect(page.getByRole("status", { name: "Loading data" })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("status", { name: "Loading" })).toHaveCount(0);
 
   await page.evaluate(() => {
     (window as typeof window & { savedHeader?: Element | null }).savedHeader =
       document.querySelector(".main-shell > header");
   });
-  await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Payments & reports", exact: true })
+    .click();
   await expect(
-    page.getByRole("heading", { name: "Reports", exact: true }),
+    page.getByRole("heading", { name: "Payments & reports", exact: true }),
   ).toBeVisible();
   expect(
     await page.evaluate(
@@ -160,9 +160,7 @@ test("reporting calendar fits and remains usable on a narrow screen", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() =>
-    localStorage.setItem("ryno_admin_access_token", "test-token"),
-  );
+  await mockSignedInSession(page);
   await page.route("**/api/v1/admin/**", (route) =>
     route.fulfill({
       status: 503,

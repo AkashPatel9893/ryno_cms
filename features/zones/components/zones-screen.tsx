@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import {
   api,
   label,
@@ -26,6 +27,24 @@ import {
   removeVehicleTypeImageDialog,
   type VehicleType,
 } from "./zone-dialogs";
+import {
+  MAX_BOUNDARY_POINTS,
+  formatBoundary,
+  parseBoundary,
+} from "./zone-boundary";
+import type { ContextZone } from "./zone-polygon-editor";
+
+const ZonePolygonEditor = dynamic(
+  () => import("./zone-polygon-editor").then((m) => m.ZonePolygonEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="zone-polygon-loading" role="status">
+        Loading interactive map…
+      </div>
+    ),
+  },
+);
 
 type Zone = {
   id: string;
@@ -39,7 +58,6 @@ type Zone = {
 
 const MIN_PRIORITY = -1000;
 const MAX_PRIORITY = 1000;
-const MAX_BOUNDARY_POINTS = 500;
 
 function reasonOf(form: FormData) {
   const reason = String(form.get("reason") || "").trim();
@@ -112,40 +130,148 @@ function editZoneDialog(actions: Actions, zone: Zone) {
   });
 }
 
-function editShapeDialog(actions: Actions, zone: Zone) {
-  actions.dialog({
-    title: `Change the shape of ${zone.name}`,
-    body: (
-      <p className="muted">
-        One &quot;latitude, longitude&quot; per line (3 to {MAX_BOUNDARY_POINTS}{" "}
-        points), going around the area. This replaces the whole shape.
-      </p>
-    ),
-    fields: [
-      {
-        name: "boundary",
-        label: "Corner points",
-        type: "textarea",
-        required: true,
-        value: (zone.boundary ?? [])
-          .map(([lat, lng]) => `${lat}, ${lng}`)
-          .join("\n"),
-      },
-      { name: "reason", label: "Reason", required: true },
-    ],
-    submitLabel: "Save shape",
-    submit: async (form) => {
-      const reason = reasonOf(form);
-      const points = parseBoundary(String(form.get("boundary") || ""));
-      if (typeof points === "string") throw new Error(points);
+function EditZoneShapeModal({
+  zone,
+  existingZones,
+  actions,
+  onClose,
+}: {
+  zone: Zone;
+  existingZones: ContextZone[];
+  actions: Actions;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [boundary, setBoundary] = useState(() =>
+    formatBoundary(zone.boundary ?? []),
+  );
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const opener = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    dialog?.showModal();
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog?.close();
+      document.body.style.overflow = overflow;
+      opener?.focus();
+    };
+  }, []);
+
+  const parsed = boundary.trim() ? parseBoundary(boundary) : null;
+  const points = Array.isArray(parsed) ? parsed : null;
+  const trimmedReason = reason.trim();
+  const ready =
+    points != null && trimmedReason.length >= 3 && trimmedReason.length <= 500;
+
+  async function handleSave(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (trimmedReason.length < 3 || trimmedReason.length > 500) {
+      setError("Write a reason (3 to 500 characters).");
+      return;
+    }
+    const checked = parseBoundary(boundary);
+    if (typeof checked === "string") {
+      setError(checked);
+      return;
+    }
+    setBusy(true);
+    try {
       await api(`/admin/zones/${zone.id}/boundary`, {
         method: "PUT",
-        body: JSON.stringify({ boundary: points, reason }),
+        body: JSON.stringify({ boundary: checked, reason: trimmedReason }),
       });
       actions.refresh();
       actions.notify(`Shape of ${zone.name} saved.`);
-    },
-  });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save shape.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="modal zone-shape-modal"
+      aria-label={`Change the shape of ${zone.name}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (
+            event.clientX < bounds.left ||
+            event.clientX > bounds.right ||
+            event.clientY < bounds.top ||
+            event.clientY > bounds.bottom
+          ) {
+            onClose();
+          }
+        }
+      }}
+    >
+      <div className="panel-heading modal-heading">
+        <h2>Change the shape of {zone.name}</h2>
+        <button
+          type="button"
+          className="close"
+          aria-label="Close dialog"
+          disabled={busy}
+          onClick={onClose}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+      <p className="muted">
+        Click the map to add vertices, drag pins to reshape, or edit the
+        coordinates below (3 to {MAX_BOUNDARY_POINTS} points). Saving replaces
+        the whole boundary.
+      </p>
+      <form className="zones-form mt-3" onSubmit={(e) => void handleSave(e)}>
+        <ZonePolygonEditor
+          value={boundary}
+          onChange={setBoundary}
+          zoneType={zone.zone_type}
+          existingZones={existingZones}
+          height={280}
+          rows={4}
+          disabled={busy}
+        />
+        <label>
+          <span>Reason (required, 3–500 characters)</span>
+          <input
+            value={reason}
+            maxLength={500}
+            required
+            disabled={busy}
+            placeholder="e.g. Expanded boundary to include Outer Ring Road"
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        {error && (
+          <p className="order-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button
+          type="submit"
+          className="button primary"
+          disabled={!ready || busy}
+        >
+          {busy ? "Saving…" : "Save shape"}
+        </button>
+      </form>
+    </dialog>
+  );
 }
 
 const tabs = ["Service zones", "Vehicle types"] as const;
@@ -190,6 +316,7 @@ function ServiceZones({ actions }: { actions: Actions }) {
     can,
   } = useWorkspace();
 
+  const [editingShapeZone, setEditingShapeZone] = useState<Zone | null>(null);
   const canManagePricing = can("pricing.manage");
   const canDispatch = can("dispatch.manage");
 
@@ -197,6 +324,7 @@ function ServiceZones({ actions }: { actions: Actions }) {
     market ? [`/admin/markets/${market.id}/zones`] : [],
     Boolean(market),
   );
+  const marketZones = zones.data?.[0] ?? [];
   const live = useApi<[{ items: LiveDriver[]; truncated: boolean }]>(
     market && canDispatch ? [`/admin/live/drivers?market_id=${market.id}`] : [],
     Boolean(market && canDispatch),
@@ -320,7 +448,7 @@ function ServiceZones({ actions }: { actions: Actions }) {
                           <button
                             type="button"
                             className="dash-button"
-                            onClick={() => editShapeDialog(actions, z)}
+                            onClick={() => setEditingShapeZone(z)}
                           >
                             Shape
                           </button>
@@ -343,41 +471,35 @@ function ServiceZones({ actions }: { actions: Actions }) {
       </DashCard>
 
       {market && canManagePricing && (
-        <AddZone market={market} actions={actions} />
+        <AddZone
+          market={market}
+          existingZones={marketZones}
+          actions={actions}
+        />
+      )}
+
+      {editingShapeZone && (
+        <EditZoneShapeModal
+          key={editingShapeZone.id}
+          zone={editingShapeZone}
+          existingZones={marketZones.filter(
+            (z) => z.id !== editingShapeZone.id,
+          )}
+          actions={actions}
+          onClose={() => setEditingShapeZone(null)}
+        />
       )}
     </div>
   );
 }
 
-/** "12.97, 77.59" per line (lat, lng), as copied from a map. Between 3 and 500 points. */
-function parseBoundary(text: string): [number, number][] | string {
-  const points = text
-    .split(/\n|;/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => line.split(/[,\s]+/).map(Number));
-  if (points.length < 3) return "Add at least three points.";
-  if (points.length > MAX_BOUNDARY_POINTS)
-    return `Use at most ${MAX_BOUNDARY_POINTS} points.`;
-  for (const [i, p] of points.entries()) {
-    const [lat, lng] = p;
-    if (
-      p.length !== 2 ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      Math.abs(lat) > 90 ||
-      Math.abs(lng) > 180
-    )
-      return `Point ${i + 1} isn't "latitude, longitude".`;
-  }
-  return points as [number, number][];
-}
-
 function AddZone({
   market,
+  existingZones,
   actions,
 }: {
   market: WorkspaceMarket;
+  existingZones: ContextZone[];
   actions: Actions;
 }) {
   const [name, setName] = useState("");
@@ -469,31 +591,15 @@ function AddZone({
             {priorityError}
           </p>
         )}
-        <label>
-          <span>
-            Boundary · one &quot;latitude, longitude&quot; per line (3–
-            {MAX_BOUNDARY_POINTS} points)
-          </span>
-          <textarea
-            rows={5}
-            placeholder={"12.9716, 77.5946\n12.9900, 77.6400\n12.9400, 77.6600"}
-            value={boundary}
-            onChange={(e) => setBoundary(e.target.value)}
-          />
-        </label>
-        <p
-          className={
-            "drivers-hint" +
-            (typeof parsed === "string" ? " zones-invalid" : "")
-          }
-          role={typeof parsed === "string" ? "alert" : undefined}
-        >
-          {typeof parsed === "string"
-            ? parsed
-            : points
-              ? `${points.length} points. The shape closes back to the first point.`
-              : "Copy corner points from Google Maps or Mappls, going around the area."}
-        </p>
+        <ZonePolygonEditor
+          value={boundary}
+          onChange={setBoundary}
+          zoneType={type}
+          existingZones={existingZones}
+          height={320}
+          rows={5}
+          disabled={busy}
+        />
         <label>
           <span>Reason (optional, 3–500 characters for audit log)</span>
           <input

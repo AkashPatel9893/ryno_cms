@@ -4315,6 +4315,73 @@ html:not(.dark) .zones-invalid {
   color: var(--accent-text);
   text-decoration: underline;
 }
+.zone-polygon-editor {
+  display: grid;
+  gap: 10px;
+}
+.zone-polygon-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.zone-polygon-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.zone-polygon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.zone-polygon-actions .dash-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zone-polygon-map {
+  width: 100%;
+  cursor: crosshair;
+}
+.zone-polygon-map .leaflet-container {
+  cursor: crosshair;
+}
+.zone-polygon-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 280px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 13px;
+}
+.zone-vertex-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #f97316;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  cursor: grab;
+}
+.zone-vertex-pin.restricted {
+  background: #ef4444;
+}
+.zone-vertex-pin:active {
+  cursor: grabbing;
+}
+.modal.zone-shape-modal {
+  width: min(720px, 94vw);
+  max-width: 720px;
+}
 
 /* ── Staff (Ryno Ops v1) ─────────────────────────────────────────────────── */
 .staff-subhead {

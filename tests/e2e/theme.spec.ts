@@ -1,21 +1,23 @@
 import { expect, test } from "@playwright/test";
+import {
+  mockSignedInSession,
+  mockSignedOutSession,
+  mockWorkspacePayload,
+} from "./helpers";
 
 test("supports system, light and dark appearance and remembers selection", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.addInitScript(() =>
-    localStorage.setItem("ryno_admin_access_token", "test-token"),
-  );
+  await mockSignedInSession(page);
   await page.route("**/api/v1/admin/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/workspace"))
       return route.fulfill({
-        json: {
-          user: { name: "Test Admin" },
+        json: mockWorkspacePayload({
+          name: "Test Admin",
           server_time: "2026-01-01T00:00:00Z",
-          markets: [],
-        },
+        }),
       });
     if (path.endsWith("/alerts")) return route.fulfill({ json: { items: [] } });
     return route.fulfill({
@@ -54,13 +56,14 @@ test("supports system, light and dark appearance and remembers selection", async
 
 test("uses the system theme on the sign-in screen", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
+  await mockSignedOutSession(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.locator(".login-shell")).toHaveCSS(
     "background-color",
     "rgb(34, 34, 34)",
   );
-  await expect(page.getByLabel("Admin phone number")).toHaveCSS(
+  await expect(page.getByLabel("Work email")).toHaveCSS(
     "color",
     "rgb(242, 241, 238)",
   );

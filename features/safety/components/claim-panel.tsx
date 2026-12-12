@@ -48,6 +48,21 @@ type Detail = ClaimItem & {
 
 const MAX_CLAIM_AMOUNT = 10_000_000;
 
+/** Validates external media URLs to allow only http(s) links and block `javascript:` XSS. */
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The selected goods claim: what the customer says, photos, and the decision. */
 export function ClaimPanel({
   item,
@@ -200,23 +215,31 @@ export function ClaimPanel({
             title="Photos"
             sub="Links expire after a short time; reopen the claim to refresh."
           >
-            {detail.photos.length === 0 ? (
-              <p className="dash-empty">No photos.</p>
-            ) : (
-              <div className="claim-photos">
-                {detail.photos.map((p) => (
-                  <a
-                    key={p.upload_id}
-                    href={p.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URLs */}
-                    <img src={p.url} alt="Claim photo" />
-                  </a>
-                ))}
-              </div>
-            )}
+            {(() => {
+              const validPhotos = detail.photos
+                .map((p) => ({ ...p, safeUrl: safeHttpUrl(p.url) }))
+                .filter(
+                  (p): p is typeof p & { safeUrl: string } =>
+                    p.safeUrl !== null,
+                );
+              return validPhotos.length === 0 ? (
+                <p className="dash-empty">No photos.</p>
+              ) : (
+                <div className="claim-photos">
+                  {validPhotos.map((p) => (
+                    <a
+                      key={p.upload_id}
+                      href={p.safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URLs */}
+                      <img src={p.safeUrl} alt="Claim photo" />
+                    </a>
+                  ))}
+                </div>
+              );
+            })()}
           </DashCard>
 
           <DashCard title="Decision">

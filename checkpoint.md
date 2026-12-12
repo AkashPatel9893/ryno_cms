@@ -180,3 +180,69 @@
 - **Open Blockers / Handoff Notes:**
   - Read-only backend follow-ups documented in `../TODO.md` §5.3.B (`profile.py` admin name, `geography/languages.py` `kn`/`ta`/`te`, `VehicleResponse.assignment_id`, `PendingOnboardingItem.digilocker_status`, `GET /admin/payouts`).
   - When running Playwright E2E tests (`pnpm test:e2e`), update legacy OTP selectors in `tests/e2e/sign-in.spec.ts` and `"Verification"`/`"Back to partners"` labels in `tests/e2e/driver-review.spec.ts` to match current UI.
+
+---
+
+## CP-20261212-004 — CMS VAPT Security Hardening, Interactive Leaflet Zones Polygon Editor & Playwright E2E Suite Overhaul
+
+- **Timestamp:** 2026-12-12 10:15 IST
+- **Agent / API / Author:** Antigravity — Worker D (Subagent `1eb28d23-b44f-45cb-ba13-546e242fac56`, parent `77450815-595d-4ad2-9715-4dca958dab28`)
+- **Branch:** `main`
+- **Status:** `DONE`
+- **Follows up on:** `CP-20261212-003`
+- **Work Summary:**
+  - **CMS VAPT Security Hardening (`TODO.md` §4.2):**
+    - **`next.config.ts`:** Added strict HTTP security headers on `/(.*)`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `Strict-Transport-Security: max-age=63072000; includeSubDomains`, and `Content-Security-Policy` (`default-src 'self'`, `script-src 'self' 'unsafe-inline'` with `'unsafe-eval'` dev-only, `img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https:`, `connect-src 'self' ws: wss: https:`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`).
+    - **`app/api/v1/[[...path]]/route.ts`:** Blocked path traversal (`..`, `%2e`, `%2f`, `%5c`, double-encoded variants, backslashes, control chars, empty segments) with `400 INVALID_PATH`, enforced strict first-segment allowlist (`admin`, `auth`, `config`, `payments`, `trips`, `vehicle-types`, `public`) rejecting all others with `403 PATH_NOT_ALLOWED`, stripped incoming `cookie` headers before proxying, and replaced `503 BACKEND_UNAVAILABLE` error payload so `BACKEND_BASE` IP/URL and internal `err.message` are never leaked.
+    - **HttpOnly BFF Session Hardening (`lib/server/backend.ts`, `app/api/auth/{login,refresh,logout,change-password}/route.ts`, `lib/cms/auth.ts`, `components/cms/query-provider.tsx`):**
+      - Added server-only BFF auth routes with same-origin CSRF checks (`Origin`/`Referer` verification → `403 CSRF_ORIGIN_MISMATCH`) and `Cache-Control: no-store`.
+      - `POST /api/auth/login` sets `ryno_admin_refresh_token` in an `HttpOnly; SameSite=Strict; Path=/api/auth` cookie (`Secure` in production HTTPS) and strips `refresh_token` from JSON returned to browser JS (never setting a persistent cookie on `must_change_password` temp sessions).
+      - `POST /api/auth/refresh` reads and rotates the `HttpOnly` refresh cookie (`401 NO_SESSION` when absent; clears cookie on `401`/`403`) and returns `{ access_token }` only.
+      - `POST /api/auth/logout` forwards revocation best-effort and always clears the `HttpOnly` cookie (`204`).
+      - `POST /api/auth/change-password` rotates the `HttpOnly` refresh cookie and returns `{ access_token }` only.
+      - Refactored `lib/cms/auth.ts` to keep `access_token` strictly in module memory (zero `localStorage` tokens; purges legacy `ryno_admin_access_token` / `ryno_admin_refresh_token` keys), restore sessions on page reload via `ensureAdminToken()` → `POST /api/auth/refresh` (with `window.__RYNO_TEST_TOKEN__` fallback), and synchronize cross-tab sign-out via non-secret timestamp key (`ryno_cms_logout_at`) in `QueryProvider`.
+      - Added URL credential parameter scrubbing (`email`, `password`, `phone`, `code`, `token`) in `LoginGate` (`features/auth/components/login-gate.tsx`).
+    - **`features/safety/components/claim-panel.tsx`:** Added `safeHttpUrl` (`^https?://` + `URL` protocol check) gating all external claim photo `<a href>` and `<img src>` elements (`rel="noopener noreferrer"`) to eliminate `javascript:` / `data:` XSS.
+    - **Removed Hardcoded Public IP Fallbacks:** Eliminated `54-252-167-25.sslip.io` from `lib/cms/live-socket.ts` (gracefully stays `"off"` when `NEXT_PUBLIC_BACKEND_WS_URL` is unset), `app/api/v1/[[...path]]/route.ts`, and `app/api/health/route.ts` (server-side `lib/server/backend.ts` falls back only to `http://127.0.0.1:8000` if `BACKEND_API_URL` is unset).
+  - **Interactive Leaflet Polygon Drawing on Zones (`TODO.md` §2.3):**
+    - Created `features/zones/components/zone-boundary.ts` (shared SSR-safe parser/formatter) and `features/zones/components/zone-polygon-editor.tsx` (dynamically imported with `ssr: false`): OpenStreetMap tiles with dark-mode filter, click-to-add vertices (synchronous ref updates so rapid clicks never drop points), numbered draggable vertex pins, faint sibling zone outlines, `"Undo last point"`, `"Clear shape"`, `"Fit shape"`, and 100% two-way sync with the `[lat, lng]` textarea.
+    - Wired `ZonePolygonEditor` into both **Add Zone** and a new controlled **`EditZoneShapeModal`** (`Change the shape of <zone>`) in `features/zones/components/zones-screen.tsx`, with responsive styles in `app/globals.css`.
+  - **Playwright E2E Suite Updated & Verified (`TODO.md` §2.3):**
+    - Added `tests/e2e/helpers.ts` (`ALL_PERMISSIONS`, `mockWorkspacePayload`, `mockSignedInSession` via `/api/auth/refresh`, `mockSignedOutSession`) and updated all E2E specs (`sign-in`, `driver-review`, `content-audit`, `loading`, `order-audit`, `orders`, `record-modal`, `revenue-chart`, `theme`) to align with email+password BFF auth, full RBAC `permissions[]`, and current CMS labels (`"Full review"`, `"Back to drivers"`, `"Payments & reports"`, `"Admin actions"`, `"Campaigns & home banners"`).
+    - Added `tests/e2e/zones-and-security.spec.ts` covering security headers, proxy traversal (`400 INVALID_PATH`) & allowlist (`403 PATH_NOT_ALLOWED`), CSRF (`403 CSRF_ORIGIN_MISMATCH`), `claim-panel` `javascript:` XSS blocking, and Add/Edit Zone interactive Leaflet polygon drawing.
+    - Updated `playwright.config.ts` with optional `PW_CHANNEL` support and deterministic sequential execution (`workers: 1`) against `next dev --webpack`.
+- **Files Touched / Created:**
+  - `next.config.ts` — Security headers + CSP.
+  - `lib/server/backend.ts` — Server-only BFF backend URL, CSRF check, HttpOnly cookie & token stripping helpers.
+  - `app/api/auth/{login,refresh,logout,change-password}/route.ts` — HttpOnly BFF auth endpoints.
+  - `app/api/v1/[[...path]]/route.ts` — Path traversal guard, first-segment allowlist, cookie strip, non-leaking 503.
+  - `app/api/health/route.ts` — Shared `getBackendBase()`.
+  - `lib/cms/auth.ts`, `components/cms/query-provider.tsx`, `lib/cms/live-socket.ts`, `features/auth/components/login-gate.tsx` — In-memory access token, BFF auth wiring, cross-tab logout sync, URL credential scrub, zero hardcoded IP in client bundle.
+  - `features/safety/components/claim-panel.tsx` — `safeHttpUrl` XSS guard for claim photos.
+  - `features/zones/components/{zone-boundary.ts,zone-polygon-editor.tsx,zones-screen.tsx}`, `app/globals.css` — Interactive Leaflet polygon drawing for Add Zone & Edit Zone Boundary.
+  - `playwright.config.ts`, `tests/e2e/{helpers,sign-in,driver-review,content-audit,loading,order-audit,orders,record-modal,revenue-chart,theme,zones-and-security}.spec.ts` — Updated & expanded E2E specs.
+- **API / Schema / Contract Impact:** Added Next.js BFF routes `/api/auth/{login,refresh,logout,change-password}` wrapping existing backend `/api/v1/auth/{admin/login,refresh,logout,admin/change-password}` with `HttpOnly; SameSite=Strict; Path=/api/auth` refresh cookies; zero backend edits.
+- **Verification Run:**
+  - `npx tsc --noEmit` → **PASS (0 errors)**
+  - `npx eslint features components app lib tests --max-warnings=0` → **PASS (0 errors, 0 warnings)**
+  - `npx prettier --check features components app lib tests` → **PASS**
+  - `pnpm build` (`next build`, Next.js 16.4.6 Turbopack) → **PASS (30/30 routes compiled & prerendered)**
+  - `PW_CHANNEL=chrome NO_PROXY=127.0.0.1,localhost npx playwright test --workers=1` → **PASS (22/22 tests passed in Chromium)**
+  - `git -C ../ryno-logis-fastapi-backend status -s` → **empty (strictly untouched)**
+- **Open Blockers / Handoff Notes:**
+  - None. To run Playwright E2E locally when `ms-playwright` headless shell is not downloaded, pass `PW_CHANNEL=chrome NO_PROXY=127.0.0.1,localhost pnpm test:e2e`.
+
+---
+
+## CP-20261212-005 — Verification of All Uncommitted Changes (Read-Only Audit)
+
+- **Timestamp:** 2026-12-12 18:30 IST
+- **Agent / API / Author:** Claude Code (Opus 5.5)
+- **Branch:** `main`
+- **Status:** `DONE`
+- **Follows up on:** `CP-20261212-004`
+- **Work Summary:** Reviewed every uncommitted change in this repo (own and other agents') and ran all checks. No code changed in this entry.
+- **Files Touched / Created:** `checkpoint.md` only.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** `tsc --noEmit`, `eslint`, `prettier --check` PASS. Playwright 22/22 PASS using installed Chrome (`PW_CHANNEL=chrome`; bundled Playwright browser not downloaded). Proxy allow-list covers every API prefix the CMS calls (admin, payments, trips, config). BFF auth routes match backend `/auth/admin/login`, `/auth/refresh`, `/auth/logout`, `/auth/admin/change-password`. Backend only trusts X-Forwarded-For from configured proxies.
+- **Open Blockers / Handoff Notes:** (1) README still says `NEXT_PUBLIC_BACKEND_WS_URL` defaults to the AWS server; the code now has no default (sockets off when unset). `.env.local` sets both values. (2) `window.__RYNO_TEST_TOKEN__` test hook in `lib/cms/auth.ts` also ships in production builds; consider gating to e2e. (3) Changes were staged by another process during this audit; nothing edited here except this entry.

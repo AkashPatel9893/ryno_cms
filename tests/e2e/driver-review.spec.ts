@@ -1,24 +1,28 @@
 import { expect, test } from "@playwright/test";
+import { mockSignedInSession, mockWorkspacePayload } from "./helpers";
 
 test("reviews a pending driver verification", async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ryno_admin_access_token", "test-token"),
-  );
+  await mockSignedInSession(page);
   let decision: unknown;
   await page.route("**/api/v1/admin/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/workspace"))
       return route.fulfill({
-        json: {
-          user: { name: "Test Admin" },
+        json: mockWorkspacePayload({
+          name: "Test Admin",
           server_time: "2026-01-01T00:00:00Z",
-          markets: [],
-        },
+        }),
       });
     if (path.endsWith("/alerts") || path.endsWith("/driver-invitations"))
       return route.fulfill({
         json: { items: [], total_count: 0, next_cursor: null },
       });
+    if (
+      path.endsWith("/onboarding/pending") ||
+      path.endsWith("/admin-actions") ||
+      path.endsWith("/audit")
+    )
+      return route.fulfill({ json: [] });
     if (path.endsWith("/partners/summary"))
       return route.fulfill({
         json: {
@@ -26,6 +30,8 @@ test("reviews a pending driver verification", async ({ page }) => {
             registered_riders: 1,
             online_riders: 0,
             on_delivery_riders: 0,
+            suspended_riders: 0,
+            blocked_riders: 0,
             registered_customers: 0,
             live_b2b_partners: 0,
             advertising_brands: 0,
@@ -42,6 +48,8 @@ test("reviews a pending driver verification", async ({ page }) => {
               last_name: "Rao",
               driver_number: "D-1",
               phone_masked: "***123",
+              account_status: "ACTIVE",
+              onboarding_status: "SUBMITTED",
               current_vehicle: null,
               compliance_status: "PENDING",
               availability: "OFFLINE",
@@ -67,7 +75,18 @@ test("reviews a pending driver verification", async ({ page }) => {
         },
       });
     if (path.endsWith("/drivers/driver-1"))
-      return route.fulfill({ json: { first_name: "Asha", last_name: "Rao" } });
+      return route.fulfill({
+        json: {
+          id: "driver-1",
+          first_name: "Asha",
+          last_name: "Rao",
+          driver_number: "D-1",
+          phone_masked: "***123",
+          account_status: "ACTIVE",
+          compliance_status: "PENDING",
+          availability: "OFFLINE",
+        },
+      });
     if (path.endsWith("/verifications/pending"))
       return route.fulfill({
         json: [
@@ -93,9 +112,12 @@ test("reviews a pending driver verification", async ({ page }) => {
       json: { message: "Unexpected endpoint" },
     });
   });
+
   await page.goto("/partners");
-  await page.getByRole("button", { name: "Verification" }).click();
-  await expect(page).toHaveURL(/\/partners\/drivers\/driver-1\/verification$/);
+  await page.getByRole("button", { name: "Full review" }).click();
+  await expect(page).toHaveURL(/\/partners\/drivers\/driver-1\/verification$/, {
+    timeout: 15_000,
+  });
   await expect(
     page.getByRole("heading", { name: "Verification · Asha Rao" }),
   ).toBeVisible();
@@ -104,7 +126,7 @@ test("reviews a pending driver verification", async ({ page }) => {
     const panel = page
       .getByRole("heading", { name: "Verification · Asha Rao" })
       .locator("xpath=ancestor::section[contains(@class, 'panel')]");
-    const back = page.getByRole("link", { name: "Back to partners" });
+    const back = page.getByRole("link", { name: "Back to drivers" });
     const [panelBox, backBox, mainBox] = await Promise.all([
       panel.boundingBox(),
       back.boundingBox(),
@@ -125,6 +147,6 @@ test("reviews a pending driver verification", async ({ page }) => {
   await dialog.getByRole("button", { name: "Approve verification" }).click();
   await expect(dialog).toBeHidden();
   expect(decision).toMatchObject({ reason_code: "VERIFIED" });
-  await page.getByRole("link", { name: "Back to partners" }).click();
+  await page.getByRole("link", { name: "Back to drivers" }).click();
   await expect(page).toHaveURL(/\/partners$/);
 });

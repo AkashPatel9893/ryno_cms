@@ -3,12 +3,18 @@ import { useEffect, useRef, useState } from "react";
 import { getAdminToken, refreshAdminToken } from "@/lib/cms/auth";
 
 /**
- * The Next.js `/api/v1` proxy can't carry WebSockets, so the browser connects to the backend itself.
- * NEXT_PUBLIC_BACKEND_WS_URL is the backend origin as ws:// or wss:// (same server as BACKEND_API_URL).
+ * The Next.js `/api/v1` proxy can't carry WebSockets, so the browser connects directly to the
+ * configured backend WS origin (`NEXT_PUBLIC_BACKEND_WS_URL`, e.g. `wss://api.example.com`).
+ * When unset, live sockets stay `"off"` and screens fall back cleanly to REST polling without
+ * embedding any hardcoded host/IP in the client bundle.
  */
-const WS_BASE = (
-  process.env.NEXT_PUBLIC_BACKEND_WS_URL || "wss://54-252-167-25.sslip.io"
-).replace(/\/+$/, "");
+function resolveWsBase(): string | null {
+  const raw = (process.env.NEXT_PUBLIC_BACKEND_WS_URL || "").trim();
+  if (!raw || !/^wss?:\/\//i.test(raw)) return null;
+  return raw.replace(/\/+$/, "");
+}
+
+const WS_BASE = resolveWsBase();
 
 export type LiveStatus = "connecting" | "live" | "off";
 export type LiveFrame = { type: string } & Record<string, unknown>;
@@ -65,7 +71,7 @@ export function useLiveSocket(
 
     function connect() {
       const token = getAdminToken();
-      if (stopped || !token) {
+      if (stopped || !token || !WS_BASE) {
         setStatus("off");
         return;
       }

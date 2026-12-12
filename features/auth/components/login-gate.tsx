@@ -4,7 +4,7 @@ import Image from "next/image";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoginBrand } from "@/features/auth/components/login-brand";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -36,6 +36,16 @@ const changeSchema = z
   });
 type ChangeValues = z.infer<typeof changeSchema>;
 
+const SENSITIVE_QUERY_KEYS = [
+  "email",
+  "password",
+  "phone",
+  "code",
+  "token",
+  "access_token",
+  "refresh_token",
+];
+
 /**
  * Admin sign-in with email and password. New and reset accounts get a temporary password, which
  * must be changed before anything else works (the backend answers PASSWORD_CHANGE_REQUIRED).
@@ -52,6 +62,24 @@ export function LoginGate({
     email: string;
     password: string;
   } | null>(null);
+
+  // Strip any credentials accidentally placed in URL query params while preserving other params & hash.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    let dirty = false;
+    for (const key of SENSITIVE_QUERY_KEYS) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      const search = url.searchParams.toString();
+      const cleaned = `${url.pathname}${search ? `?${search}` : ""}${url.hash}`;
+      window.history.replaceState(window.history.state, "", cleaned);
+    }
+  }, []);
 
   return (
     <div className="login-gate">
