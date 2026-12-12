@@ -9,6 +9,7 @@ import {
   type Actions,
 } from "@/lib/cms/client";
 import { DashCard } from "@/components/cms/ops-ui";
+import { JsonDiffView } from "@/components/cms/json-diff";
 
 /** One row of `GET /admin/claims`. */
 export type ClaimItem = {
@@ -25,6 +26,16 @@ export type ClaimItem = {
   created_at: string;
   decided_at: string | null;
 };
+
+type ClaimHistoryEntry = {
+  action_type: string;
+  admin_user_id?: string;
+  reason: string;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
+  created_at: string;
+};
+
 type Detail = ClaimItem & {
   description: string;
   decision_reason: string | null;
@@ -32,8 +43,10 @@ type Detail = ClaimItem & {
   order: { order_number: string; status: string; completed_at: string | null };
   photos: { upload_id: string; url: string }[];
   version: number;
-  history: { action_type: string; reason: string; created_at: string }[];
+  history: ClaimHistoryEntry[];
 };
+
+const MAX_CLAIM_AMOUNT = 10_000_000;
 
 /** The selected goods claim: what the customer says, photos, and the decision. */
 export function ClaimPanel({
@@ -50,17 +63,73 @@ export function ClaimPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const detail = state.data?.[0];
-  const toReview = item.status === "SUBMITTED";
+  const toReview = (detail?.status ?? item.status) === "SUBMITTED";
   const phone = detail?.customer.phone_full || detail?.customer.phone_masked;
 
+  const claimedStr = detail?.claimed_amount ?? item.claimed_amount;
+  const claimedNum =
+    claimedStr != null && claimedStr !== "" ? Number(claimedStr) : null;
+  const trimmedAmount = amount.trim();
+  const parsedAmount = trimmedAmount ? Number(trimmedAmount) : null;
+
+  const validationError = (() => {
+    if (reason.trim().length < 3) {
+      return "Enter a reason of at least 3 characters.";
+    }
+    if (decision === "REJECTED") {
+      return "";
+    }
+    if (decision === "APPROVED") {
+      if (claimedNum == null && !trimmedAmount) {
+        return "Enter an approved amount (the customer did not specify a claimed amount).";
+      }
+      if (trimmedAmount) {
+        if (
+          parsedAmount == null ||
+          !Number.isFinite(parsedAmount) ||
+          parsedAmount <= 0
+        ) {
+          return "Approved amount must be greater than ₹0.";
+        }
+        if (parsedAmount > MAX_CLAIM_AMOUNT) {
+          return `Amount cannot exceed ${rupees(MAX_CLAIM_AMOUNT)}.`;
+        }
+      }
+      return "";
+    }
+    // PARTIAL
+    if (
+      parsedAmount == null ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0
+    ) {
+      return "Enter a partial approved amount above ₹0.";
+    }
+    if (parsedAmount > MAX_CLAIM_AMOUNT) {
+      return `Amount cannot exceed ${rupees(MAX_CLAIM_AMOUNT)}.`;
+    }
+    if (claimedNum != null && parsedAmount >= claimedNum) {
+      return `Partial amount must be less than the claimed amount (${rupees(claimedNum)}).`;
+    }
+    return "";
+  })();
+
   const decide = async () => {
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
+      const normalizedAmount =
+        decision === "REJECTED" || parsedAmount == null
+          ? null
+          : parsedAmount.toFixed(2);
       await post(`/admin/claims/${item.id}/decision`, {
         decision,
         reason: reason.trim(),
-        amount: decision === "REJECTED" || !amount ? null : amount,
+        amount: normalizedAmount,
         expected_version: detail?.version,
       });
       actions.refresh();
@@ -78,7 +147,7 @@ export function ClaimPanel({
         <div>
           <strong>
             {label(item.claim_type)} goods · claimed{" "}
-            {item.claimed_amount ? rupees(item.claimed_amount) : "no amount"}
+            {claimedStr ? rupees(claimedStr) : "no amount"}
           </strong>
           <small>
             {item.claim_number} · filed {dateTime(item.created_at)}
@@ -156,9 +225,17 @@ export function ClaimPanel({
                 {detail.history.map((h, i) => (
                   <li key={h.created_at + i}>
                     <time>{dateTime(h.created_at)}</time>
-                    <div>
-                      <span className="internal">{label(h.action_type)}</span>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <span className="internal">
+                        {label(h.action_type)}
+                        {h.admin_user_id
+                          ? ` · admin ${h.admin_user_id.slice(0, 8)}`
+                          : ""}
+                      </span>
                       <p>{h.reason}</p>
+                      {(h.before || h.after) && (
+                        <JsonDiffView before={h.before} after={h.after} />
+                      )}
                     </div>
                   </li>
                 ))}
@@ -174,7 +251,10 @@ export function ClaimPanel({
                   <select
                     aria-label="Decision"
                     value={decision}
-                    onChange={(e) => setDecision(e.target.value)}
+                    onChange={(e) => {
+                      setDecision(e.target.value);
+                      setError("");
+                    }}
                   >
                     <option value="APPROVED">Approve</option>
                     <option value="PARTIAL">Approve part</option>
@@ -185,14 +265,17 @@ export function ClaimPanel({
                       aria-label="Amount in rupees"
                       inputMode="decimal"
                       placeholder={
-                        decision === "APPROVED" && item.claimed_amount
-                          ? `₹${item.claimed_amount} (claimed)`
-                          : "Amount in ₹"
+                        decision === "APPROVED" && claimedStr
+                          ? `₹${claimedStr} (defaults to claimed)`
+                          : decision === "PARTIAL" && claimedStr
+                            ? `< ₹${claimedStr} (required)`
+                            : "Approved amount in ₹ (required)"
                       }
                       value={amount}
-                      onChange={(e) =>
-                        setAmount(e.target.value.replace(/[^0-9.]/g, ""))
-                      }
+                      onChange={(e) => {
+                        setAmount(e.target.value.replace(/[^0-9.]/g, ""));
+                        setError("");
+                      }}
                     />
                   )}
                 </div>
@@ -203,9 +286,17 @@ export function ClaimPanel({
                     maxLength={500}
                     placeholder="Why, in a sentence the customer could read"
                     value={reason}
-                    onChange={(e) => setReason(e.target.value)}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      setError("");
+                    }}
                   />
                 </label>
+                {(amount || reason) && validationError && (
+                  <p className="drivers-hint zones-invalid" role="alert">
+                    {validationError}
+                  </p>
+                )}
                 {error && (
                   <p className="order-error" role="alert">
                     {error}
@@ -215,11 +306,7 @@ export function ClaimPanel({
                   <button
                     type="button"
                     className="button primary"
-                    disabled={
-                      busy ||
-                      reason.trim().length < 3 ||
-                      (decision === "PARTIAL" && !amount)
-                    }
+                    disabled={busy || Boolean(validationError)}
                     onClick={decide}
                   >
                     {busy ? "Saving…" : "Save decision"}

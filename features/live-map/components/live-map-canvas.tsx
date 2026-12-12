@@ -1,4 +1,5 @@
 "use client";
+
 import { useEffect, useRef } from "react";
 import { useTheme } from "next-themes";
 import type * as Leaflet from "leaflet";
@@ -11,6 +12,10 @@ export type MapDriver = {
   free: boolean;
   lat: number;
   lng: number;
+  heading: string | null;
+  currentTripId: string | null;
+  activeOrderId: string | null;
+  activeOrderLabel: string | null;
   updated: string;
 };
 export type MapOrder = {
@@ -73,6 +78,7 @@ function escape(text: string) {
  * created once; each data refresh only redraws the marker layers, so panning and zoom stay.
  */
 export function LiveMapCanvas({
+  marketId,
   drivers,
   orders,
   sos,
@@ -80,8 +86,10 @@ export function LiveMapCanvas({
   layers,
   selectedOrderId,
   onSelectOrder,
+  onInspectTrip,
   focus,
 }: {
+  marketId: string | null;
   drivers: MapDriver[];
   orders: MapOrder[];
   sos: MapSos[];
@@ -89,6 +97,7 @@ export function LiveMapCanvas({
   layers: Layers;
   selectedOrderId: string | null;
   onSelectOrder: (id: string) => void;
+  onInspectTrip?: (driver: MapDriver) => void;
   /** An SOS to centre on and open (from Safety's "Open on live map"). */
   focus: string | null;
 }) {
@@ -98,15 +107,20 @@ export function LiveMapCanvas({
   const tiles = useRef<Leaflet.TileLayer | null>(null);
   const group = useRef<Leaflet.LayerGroup | null>(null);
   const resize = useRef<ResizeObserver | null>(null);
-  const fitted = useRef(false);
+  const fittedMarket = useRef<string | null>(null);
   const focused = useRef<string | null>(null);
   const select = useRef(onSelectOrder);
+  const inspectTrip = useRef(onInspectTrip);
   const { resolvedTheme } = useTheme();
   const dark = resolvedTheme !== "light";
 
   useEffect(() => {
     select.current = onSelectOrder;
   }, [onSelectOrder]);
+
+  useEffect(() => {
+    inspectTrip.current = onInspectTrip;
+  }, [onInspectTrip]);
 
   // Set after hydration: the theme is only known in the browser.
   useEffect(() => {
@@ -184,7 +198,19 @@ export function LiveMapCanvas({
 
       for (const d of drivers) {
         if (d.free ? !layers.free : !layers.busy) continue;
-        lib
+        const lines = [
+          `<strong>${escape(d.name)}</strong>`,
+          `${escape(d.vehicle)} · ${d.free ? "Free" : "On delivery"}`,
+          d.heading ? `Heading: ${escape(d.heading)}` : null,
+          d.activeOrderLabel
+            ? `Active trip: ${escape(d.activeOrderLabel)} (click to inspect)`
+            : d.currentTripId
+              ? `Active trip: ${escape(d.currentTripId.slice(0, 8))} (click to inspect)`
+              : null,
+          escape(d.updated),
+        ].filter(Boolean);
+
+        const marker = lib
           .circleMarker([d.lat, d.lng], {
             radius: 6,
             color: "#111",
@@ -192,10 +218,12 @@ export function LiveMapCanvas({
             fillColor: d.free ? COLORS.free : COLORS.busy,
             fillOpacity: 0.95,
           })
-          .bindTooltip(
-            `<strong>${escape(d.name)}</strong><br>${escape(d.vehicle)} · ${d.free ? "Free" : "On delivery"}<br>${escape(d.updated)}`,
-          )
-          .addTo(g);
+          .bindTooltip(lines.join("<br>"));
+
+        if (d.currentTripId || d.activeOrderId) {
+          marker.on("click", () => inspectTrip.current?.(d));
+        }
+        marker.addTo(g);
         points.push([d.lat, d.lng]);
       }
 
@@ -238,15 +266,16 @@ export function LiveMapCanvas({
           points.push([s.lat, s.lng]);
           if (focus === s.id && focused.current !== s.id) {
             focused.current = s.id;
-            fitted.current = true;
+            fittedMarket.current = marketId ?? "__fitted__";
             m.invalidateSize();
             m.setView([s.lat, s.lng], 15);
           }
         }
 
-      // Frame everything once; after that leave the view to the operator.
-      if (!fitted.current && points.length > 0) {
-        fitted.current = true;
+      // Frame everything once per market; after that leave the view to the operator.
+      const fitKey = marketId ?? "__default__";
+      if (fittedMarket.current !== fitKey && points.length > 0) {
+        fittedMarket.current = fitKey;
         m.invalidateSize();
         m.fitBounds(lib.latLngBounds(points), {
           padding: [30, 30],
@@ -258,7 +287,7 @@ export function LiveMapCanvas({
     const el = box.current;
     el?.addEventListener("leaflet-ready", draw);
     return () => el?.removeEventListener("leaflet-ready", draw);
-  }, [drivers, orders, sos, zones, layers, selectedOrderId, focus]);
+  }, [marketId, drivers, orders, sos, zones, layers, selectedOrderId, focus]);
 
   return (
     <div

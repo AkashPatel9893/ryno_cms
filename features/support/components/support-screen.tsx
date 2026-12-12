@@ -1,7 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { dateTime, label, post, useApi, type Actions } from "@/lib/cms/client";
+import {
+  dateTime,
+  label,
+  post,
+  useApi,
+  useWorkspace,
+  type Actions,
+} from "@/lib/cms/client";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
@@ -46,15 +53,21 @@ export type QueueItem = {
   requester_name?: string | null;
   topic?: string | null;
 };
-type Workspace = { user: { id: string } };
 
 const statuses = [
   { value: "", name: "All" },
   { value: "OPEN", name: "Open" },
   { value: "ASSIGNED", name: "Assigned" },
   { value: "IN_PROGRESS", name: "In progress" },
-  { value: "WAITING_CUSTOMER", name: "Waiting on customer" },
+  { value: "WAITING_CUSTOMER", name: "Waiting customer" },
+  { value: "WAITING_INTERNAL", name: "Waiting internal" },
   { value: "RESOLVED", name: "Resolved" },
+  { value: "CLOSED", name: "Closed" },
+];
+const channels = [
+  { value: "", name: "All channels" },
+  { value: "TICKET", name: "Tickets" },
+  { value: "LIVE_CHAT", name: "Live chat" },
 ];
 const categories = [
   "ORDER",
@@ -77,6 +90,7 @@ const tabs = ["Ticket inbox", "Live chat queue"] as const;
 type Tab = (typeof tabs)[number];
 
 export function SupportScreen({ actions }: ScreenProps) {
+  const { user } = useWorkspace();
   const [tab, setTab] = useState<Tab>("Ticket inbox");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const live = useSupportLiveState();
@@ -86,7 +100,6 @@ export function SupportScreen({ actions }: ScreenProps) {
     true,
     live.queue === "live" ? undefined : 15_000,
   );
-  const me = useApi<[Workspace]>(["/admin/workspace"]);
   const waiting = queue.data?.[0].length ?? 0;
 
   return (
@@ -120,7 +133,7 @@ export function SupportScreen({ actions }: ScreenProps) {
       {tab === "Ticket inbox" ? (
         <TicketInbox
           actions={actions}
-          myId={me.data?.[0].user.id ?? null}
+          myId={user?.id ?? null}
           selectedId={selectedId}
           onSelect={setSelectedId}
         />
@@ -152,6 +165,7 @@ function TicketInbox({
   onSelect: (id: string) => void;
 }) {
   const [status, setStatus] = useState("");
+  const [channel, setChannel] = useState("");
   const [category, setCategory] = useState("");
   const [priority, setPriority] = useState("");
   const [search, setSearch] = useState("");
@@ -166,6 +180,7 @@ function TicketInbox({
   const params = new URLSearchParams({ limit: "20" });
   for (const [k, v] of Object.entries({
     status,
+    channel,
     category,
     priority,
     q,
@@ -197,6 +212,26 @@ function TicketInbox({
             reset();
           }}
         />
+        <div
+          className="dash-segmented support-chips"
+          role="group"
+          aria-label="Channel"
+        >
+          {channels.map((c) => (
+            <button
+              key={c.value || "all"}
+              type="button"
+              aria-pressed={channel === c.value}
+              className={channel === c.value ? "active" : ""}
+              onClick={() => {
+                setChannel(c.value);
+                reset();
+              }}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
         <div
           className="dash-segmented support-chips"
           role="group"

@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { Download, Upload } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, RotateCcw, Upload } from "lucide-react";
 import {
   api,
   dateTime,
@@ -9,15 +9,22 @@ import {
   label,
   number,
   post,
-  query,
+  scopeQuery,
   useApi,
+  useWorkspace,
   type Page,
+  type PermCode,
   type Row,
 } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
 import { DashCard, KpiRow } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
-import { TransferHistory } from "./transfer-history";
+import {
+  TransferHistory,
+  type ImportErrorRow,
+  type TransferFilters,
+  type TransferItem,
+} from "./transfer-history";
 
 type Totals = {
   imports_count: number;
@@ -25,43 +32,179 @@ type Totals = {
   committed_records: number;
   last_transfer_at: string | null;
 };
-type ImportError = { row: number; column: string; message: string };
 
-const exportSets = [
+type TemplateItem = {
+  dataset: string;
+  schema_version: string;
+  formats: string[];
+  required_fields: string[];
+  optional_fields: string[];
+  required_permission: string;
+  notes: string;
+};
+
+type ImportJobDetail = {
+  id: string;
+  dataset: string;
+  schema_version: string;
+  original_filename: string;
+  size_bytes: number;
+  status: string;
+  total_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  committed_rows: number;
+  market_id: string;
+  version: number;
+  created_at: string;
+  validated_at: string | null;
+  committed_at: string | null;
+  failure_code: string | null;
+  failure_message: string | null;
+  errors: ImportErrorRow[];
+};
+
+type ExportSetDef = {
+  value: string;
+  name: string;
+  note: string;
+  perm: PermCode;
+  unscoped?: boolean;
+};
+
+const exportSets: ExportSetDef[] = [
   {
     value: "order_register",
     name: "Order register",
-    note: "Orders in the selected period",
+    note: "Orders in the selected market & period",
+    perm: "orders.manage",
   },
-  { value: "customers", name: "Customers", note: "Current customer registry" },
+  {
+    value: "customers",
+    name: "Customers",
+    note: "Customers in the selected market & period",
+    perm: "customers.manage",
+  },
+  {
+    value: "business_accounts",
+    name: "Business accounts",
+    note: "Global B2B commercial profiles (all markets)",
+    perm: "partners.manage",
+    unscoped: true,
+  },
   {
     value: "finance_statement",
-    name: "Operational statement",
-    note: "Finance lines for the selected period",
+    name: "Finance statement",
+    note: "Operational finance lines for the selected period",
+    perm: "reports.read",
+  },
+  {
+    value: "reconciliation",
+    name: "Reconciliation",
+    note: "Control checks for the selected market & period",
+    perm: "reports.read",
   },
 ];
+
 const tabs = ["Import & export", "Transfer history", "Templates"] as const;
 type Tab = (typeof tabs)[number];
 
 export function DataScreen({ period, actions }: ScreenProps) {
+  const { activeMarket, can, loaded } = useWorkspace();
   const [tab, setTab] = useState<Tab>("Import & export");
   const [historyCursors, setHistoryCursors] = useState<string[]>([""]);
+  const [filters, setFilters] = useState<TransferFilters>({
+    dataset: "",
+    status: "",
+    direction: "",
+  });
+  const [resumedJob, setResumedJob] = useState<ImportJobDetail | null>(null);
+  const [resumingId, setResumingId] = useState<string | null>(null);
+
+  const canImport = loaded && can("data.import");
+  const canExport = loaded && can("data.export");
+  const canTransfers = loaded && (canImport || canExport);
+  const canOrders = loaded && can("orders.manage");
+  const canCustomers = loaded && can("customers.manage");
+  const canPartners = loaded && can("partners.manage");
+
   const historyCursor = historyCursors.at(-1) || "";
-  const state = useApi<
-    [Row[], Page<Row>, { total_count: number }, Page<Row>, Totals]
-  >([
-    "/admin/data/templates",
-    `/admin/data/transfers?limit=20&cursor=${encodeURIComponent(historyCursor)}`,
-    `/admin/order-register/summary?${query(period)}`,
-    "/admin/customers?limit=1",
-    "/admin/data/summary",
-  ]);
-  if (!state.data)
-    return <LoadState error={state.error} retry={actions.refresh} />;
-  const [templates, transfers, orders, customers, totals] = state.data;
+  const transferParams = new URLSearchParams({ limit: "20" });
+  if (historyCursor) transferParams.set("cursor", historyCursor);
+  if (filters.dataset) transferParams.set("dataset", filters.dataset);
+  if (filters.status) transferParams.set("status", filters.status);
+  if (filters.direction) transferParams.set("direction", filters.direction);
+
+  // Separate permission-gated queries so single-permission admins (Import-only or Export-only) never 403.
+  const templatesQuery = useApi<[TemplateItem[]]>(
+    ["/admin/data/templates"],
+    canImport,
+  );
+  const transfersQuery = useApi<[Page<TransferItem>]>(
+    [`/admin/data/transfers?${transferParams}`],
+    canTransfers,
+  );
+  const totalsQuery = useApi<[Totals]>(["/admin/data/summary"], canTransfers);
+  const ordersQuery = useApi<[{ total_count: number }]>(
+    [`/admin/order-register/summary?${scopeQuery(period, activeMarket?.id)}`],
+    canExport && canOrders,
+  );
+  const customersQuery = useApi<[Page<Row>]>(
+    [
+      `/admin/customers?${scopeQuery(period, activeMarket?.id, { limit: "1" })}`,
+    ],
+    canExport && canCustomers,
+  );
+  const businessAccountsQuery = useApi<[Page<Row>]>(
+    ["/admin/business-accounts?limit=1"],
+    canExport && canPartners,
+  );
+
+  if (!loaded) {
+    return <LoadState error={null} retry={actions.refresh} />;
+  }
+
+  const totals = totalsQuery.data?.[0] ?? null;
+  const templates = templatesQuery.data?.[0] ?? null;
+  const transfers = transfersQuery.data?.[0] ?? null;
+
+  const counts: Record<string, number | undefined> = {
+    order_register: ordersQuery.data?.[0].total_count,
+    customers: customersQuery.data?.[0].total_count,
+    business_accounts: businessAccountsQuery.data?.[0].total_count,
+  };
+
+  const handleResumeImport = async (importId: string) => {
+    setResumingId(importId);
+    try {
+      const detail = await api<ImportJobDetail>(
+        `/admin/data/imports/${importId}`,
+      );
+      setResumedJob(detail);
+      setTab("Import & export");
+      actions.notify(
+        `Loaded ${detail.original_filename} (${label(detail.status)}).`,
+      );
+    } catch (err) {
+      actions.notify(
+        err instanceof Error ? err.message : "Could not load import job.",
+      );
+    } finally {
+      setResumingId(null);
+    }
+  };
+
   const history = (
     <TransferHistory
-      {...{ transfers, actions, historyCursors, setHistoryCursors }}
+      transfers={transfers}
+      error={transfersQuery.error}
+      actions={actions}
+      filters={filters}
+      onFiltersChange={setFilters}
+      historyCursors={historyCursors}
+      setHistoryCursors={setHistoryCursors}
+      onResumeImport={canImport ? handleResumeImport : undefined}
+      resumingId={resumingId}
     />
   );
 
@@ -71,27 +214,31 @@ export function DataScreen({ period, actions }: ScreenProps) {
         items={[
           {
             label: "Import jobs",
-            value: number(totals.imports_count),
+            value: totals ? number(totals.imports_count) : null,
             note: "Uploaded to the server",
           },
           {
             label: "Records imported",
-            value: number(totals.committed_records),
+            value: totals ? number(totals.committed_records) : null,
             note: "From validated imports only",
           },
           {
             label: "Exports",
-            value: number(totals.exports_count),
+            value: totals ? number(totals.exports_count) : null,
             note: "CSV snapshots generated",
           },
           {
             label: "Last transfer",
-            value: totals.last_transfer_at
-              ? dateTime(totals.last_transfer_at)
-              : "—",
-            note: totals.last_transfer_at
-              ? "Most recent job"
-              : "No transfers yet",
+            value: totals
+              ? totals.last_transfer_at
+                ? dateTime(totals.last_transfer_at)
+                : "—"
+              : null,
+            note: totals
+              ? totals.last_transfer_at
+                ? "Most recent job"
+                : "No transfers yet"
+              : null,
           },
         ]}
       />
@@ -115,66 +262,125 @@ export function DataScreen({ period, actions }: ScreenProps) {
       {tab === "Import & export" && (
         <>
           <div className="dash-grid">
-            <ImportCard templates={templates} actions={actions} />
-            <ExportCard
-              period={period}
-              actions={actions}
-              counts={{
-                order_register: orders.total_count,
-                customers: customers.total_count,
-              }}
-            />
+            {canImport ? (
+              templates ? (
+                <ImportCard
+                  key={resumedJob ? `resume-${resumedJob.id}` : "new-import"}
+                  templates={templates}
+                  actions={actions}
+                  externalJob={resumedJob}
+                  onClearExternalJob={() => setResumedJob(null)}
+                />
+              ) : (
+                <DashCard title="Import records">
+                  <LoadState
+                    error={templatesQuery.error}
+                    retry={actions.refresh}
+                  />
+                </DashCard>
+              )
+            ) : (
+              <DashCard
+                title="Import records"
+                sub="Requires the data.import permission."
+              >
+                <p className="dash-empty">
+                  Your role has export-only access. Ask a super admin for{" "}
+                  <code>data.import</code> to upload CSV imports.
+                </p>
+              </DashCard>
+            )}
+
+            {canExport ? (
+              <ExportCard period={period} actions={actions} counts={counts} />
+            ) : (
+              <DashCard
+                title="Export data"
+                sub="Requires the data.export permission."
+              >
+                <p className="dash-empty">
+                  Your role has import-only access. Ask a super admin for{" "}
+                  <code>data.export</code> to generate CSV snapshots.
+                </p>
+              </DashCard>
+            )}
           </div>
           {history}
         </>
       )}
+
       {tab === "Transfer history" && history}
+
       {tab === "Templates" && (
         <DashCard
           title="Import templates"
-          sub="Columns each dataset accepts. Download a template, fill it in, then import it."
+          sub="Columns, permissions, and commit rules for each importable CSV dataset."
         >
-          <div className="orders-table-wrap">
-            <table className="dash-table">
-              <thead>
-                <tr>
-                  <th>Dataset</th>
-                  <th>Required columns</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {templates.map((r) => (
-                  <tr key={String(r.dataset)}>
-                    <td>
-                      <strong>{label(r.dataset)}</strong>
-                    </td>
-                    <td className="drivers-hint">
-                      {Array.isArray(r.required_fields)
-                        ? r.required_fields.join(", ")
-                        : "—"}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="dash-button live-refresh"
-                        onClick={() =>
-                          attempt(actions, async () => {
-                            await download(
-                              `/admin/data/templates/${r.dataset}`,
-                            );
-                            actions.notify("Template downloaded.");
-                          })
-                        }
-                      >
-                        <Download size={13} aria-hidden="true" /> CSV template
-                      </button>
-                    </td>
+          {!canImport ? (
+            <p className="dash-empty orders-empty">
+              Requires <code>data.import</code> to view and download import
+              templates.
+            </p>
+          ) : !templates ? (
+            <LoadState error={templatesQuery.error} retry={actions.refresh} />
+          ) : (
+            <div className="orders-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Dataset</th>
+                    <th>Required columns</th>
+                    <th>Required permission</th>
+                    <th>Commit behaviour & notes</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {templates.map((r) => (
+                    <tr key={r.dataset}>
+                      <td>
+                        <strong>{label(r.dataset)}</strong>
+                        <small>
+                          v{r.schema_version} ·{" "}
+                          {r.formats.join(", ").toUpperCase()}
+                        </small>
+                      </td>
+                      <td className="drivers-hint">
+                        {Array.isArray(r.required_fields)
+                          ? r.required_fields.join(", ")
+                          : "—"}
+                      </td>
+                      <td>
+                        <code className="text-xs">{r.required_permission}</code>
+                        {!can(r.required_permission as PermCode) && (
+                          <small className="text-amber-700 dark:text-amber-300">
+                            Missing on your role
+                          </small>
+                        )}
+                      </td>
+                      <td className="text-xs text-[var(--muted)]">{r.notes}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="dash-button live-refresh"
+                          onClick={() =>
+                            attempt(actions, async () => {
+                              await download(
+                                `/admin/data/templates/${r.dataset}`,
+                              );
+                              actions.notify("Template downloaded.");
+                            })
+                          }
+                        >
+                          <Download size={13} aria-hidden="true" /> CSV template
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </DashCard>
       )}
     </div>
@@ -185,19 +391,39 @@ export function DataScreen({ period, actions }: ScreenProps) {
 function ImportCard({
   templates,
   actions,
+  externalJob,
+  onClearExternalJob,
 }: {
-  templates: Row[];
+  templates: TemplateItem[];
   actions: ScreenProps["actions"];
+  externalJob: ImportJobDetail | null;
+  onClearExternalJob: () => void;
 }) {
-  const [dataset, setDataset] = useState(
-    String(templates[0]?.dataset ?? "customers"),
+  const { activeMarket, markets, can } = useWorkspace();
+  const permittedTemplates = templates.filter((t) =>
+    can(t.required_permission as PermCode),
   );
+  const initialDataset =
+    permittedTemplates[0]?.dataset ?? templates[0]?.dataset ?? "customers";
+
+  const [dataset, setDataset] = useState(initialDataset);
+  const [marketId, setMarketId] = useState(activeMarket?.id ?? "");
   const [file, setFile] = useState<File | null>(null);
-  const [job, setJob] = useState<Row | null>(null);
+  const [localJob, setLocalJob] = useState<ImportJobDetail | null>(null);
+  const [reason, setReason] = useState("Confirmed validated import from CMS");
+  const [allErrors, setAllErrors] = useState<ImportErrorRow[] | null>(null);
+  const [loadingErrors, setLoadingErrors] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const template = templates.find((r) => r.dataset === dataset);
+
+  const job = localJob ?? externalJob;
+  const activeDataset = job?.dataset ?? dataset;
+  const template = templates.find((r) => r.dataset === activeDataset);
+  const hasDatasetPerm = template
+    ? can(template.required_permission as PermCode)
+    : false;
+
   const step = !job
     ? 1
     : job.status === "VALIDATED"
@@ -205,12 +431,51 @@ function ImportCard({
       : job.status === "COMPLETED"
         ? 4
         : 2;
-  const errors =
-    job && Array.isArray(job.errors) ? (job.errors as ImportError[]) : [];
+
+  const displayedErrors = allErrors ?? job?.errors ?? [];
+
+  // Fetch complete error list when the job detail returned a capped slice (backend embeds first 50).
+  useEffect(() => {
+    let cancelled = false;
+    if (
+      !job ||
+      job.invalid_rows <= job.errors.length ||
+      job.errors.length === 0
+    ) {
+      return;
+    }
+    const fetchAll = async () => {
+      setLoadingErrors(true);
+      try {
+        const res = await api<{ items: ImportErrorRow[]; total_count: number }>(
+          `/admin/data/imports/${job.id}/errors`,
+        );
+        if (!cancelled) setAllErrors(res.items);
+      } catch {
+        // Keep the embedded errors if fetching all fails.
+      } finally {
+        if (!cancelled) setLoadingErrors(false);
+      }
+    };
+    void fetchAll();
+    return () => {
+      cancelled = true;
+    };
+  }, [job]);
+
+  const resetJob = () => {
+    setFile(null);
+    setLocalJob(null);
+    setAllErrors(null);
+    setError("");
+    onClearExternalJob();
+  };
 
   const choose = (next: File | undefined) => {
     setError("");
-    setJob(null);
+    setLocalJob(null);
+    setAllErrors(null);
+    onClearExternalJob();
     if (
       next &&
       (!next.name.toLowerCase().endsWith(".csv") ||
@@ -218,14 +483,14 @@ function ImportCard({
     ) {
       setFile(null);
       setError(
-        "Choose a UTF-8 CSV file up to 20 MB. Excel files aren't supported.",
+        "Choose a UTF-8 CSV file up to 20 MB. Excel (.xlsx/.xls) files are not supported yet.",
       );
       return;
     }
     setFile(next ?? null);
   };
 
-  const next = async () => {
+  const nextAction = async () => {
     setError("");
     setBusy(true);
     try {
@@ -234,37 +499,45 @@ function ImportCard({
         const form = new FormData();
         form.set("file", file);
         form.set("dataset", dataset);
-        setJob(
-          await api<Row>("/admin/data/imports", { method: "POST", body: form }),
-        );
+        if (marketId) form.set("market_id", marketId);
+        const uploaded = await api<ImportJobDetail>("/admin/data/imports", {
+          method: "POST",
+          body: form,
+        });
+        setLocalJob(uploaded);
+        setAllErrors(null);
         actions.notify("File uploaded. Validate it next.");
       } else if (job.status === "UPLOADED" || job.status === "NEEDS_REVIEW") {
-        const validated = await post<Row>(
+        const validated = await post<ImportJobDetail>(
           `/admin/data/imports/${job.id}/validate`,
-          {
-            version: job.version,
-          },
+          { version: job.version },
         );
-        setJob(validated);
+        setLocalJob(validated);
+        setAllErrors(null);
         actions.notify(
           validated.status === "VALIDATED"
             ? "Validation passed. Confirm to import."
-            : "Validation found errors. Fix the CSV and choose it again.",
+            : "Validation found errors. Review the errors, fix the CSV, and re-upload.",
         );
       } else if (job.status === "VALIDATED") {
-        const committed = await post<Row>(
+        const trimmedReason = reason.trim();
+        if (trimmedReason.length < 3) {
+          setError("Enter a commit reason of at least 3 characters.");
+          return;
+        }
+        const committed = await post<ImportJobDetail>(
           `/admin/data/imports/${job.id}/commit`,
           {
             version: job.version,
-            reason: "Confirmed validated import from CMS",
+            reason: trimmedReason,
           },
           true,
         );
-        setJob(committed);
+        setLocalJob(committed);
         actions.notify(`${number(committed.committed_rows)} records imported.`);
       } else {
-        setFile(null);
-        setJob(null);
+        resetJob();
+        return;
       }
       actions.refresh();
     } catch (e) {
@@ -278,6 +551,18 @@ function ImportCard({
     <DashCard
       title="Import records"
       sub="UTF-8 CSV, up to 20 MB or 10,000 rows."
+      action={
+        job ? (
+          <button
+            type="button"
+            className="dash-button"
+            disabled={busy}
+            onClick={resetJob}
+          >
+            <RotateCcw size={12} aria-hidden="true" /> Start over
+          </button>
+        ) : undefined
+      }
     >
       <ol className="data-steps" aria-label="Import progress">
         {["Upload", "Validate", "Confirm"].map((s, i) => (
@@ -290,25 +575,49 @@ function ImportCard({
           </li>
         ))}
       </ol>
-      <label className="data-field">
-        <span>Dataset</span>
-        <select
-          disabled={busy || job != null}
-          value={dataset}
-          onChange={(e) => {
-            setDataset(e.target.value);
-            setJob(null);
-            setFile(null);
-            setError("");
-          }}
-        >
-          {templates.map((r) => (
-            <option key={String(r.dataset)} value={String(r.dataset)}>
-              {label(r.dataset)}
-            </option>
-          ))}
-        </select>
-      </label>
+
+      <div className="zones-form-row">
+        <label className="data-field">
+          <span>Dataset</span>
+          <select
+            disabled={busy || job != null}
+            value={activeDataset}
+            onChange={(e) => {
+              setDataset(e.target.value);
+              resetJob();
+            }}
+          >
+            {templates.map((r) => {
+              const allowed = can(r.required_permission as PermCode);
+              return (
+                <option key={r.dataset} value={r.dataset} disabled={!allowed}>
+                  {label(r.dataset)}
+                  {allowed ? "" : ` (needs ${r.required_permission})`}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+
+        {markets.length > 0 && (
+          <label className="data-field">
+            <span>Market (optional)</span>
+            <select
+              disabled={busy || job != null}
+              value={job?.market_id ?? marketId}
+              onChange={(e) => setMarketId(e.target.value)}
+            >
+              <option value="">Default workspace market</option>
+              {markets.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.code})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
       <div
         className={"data-drop" + (dragging ? " over" : "")}
         onDragOver={(e) => {
@@ -323,11 +632,15 @@ function ImportCard({
         }}
       >
         <Upload size={20} aria-hidden="true" />
-        <strong>{file?.name ?? "Drop a CSV here"}</strong>
+        <strong>
+          {job?.original_filename ?? file?.name ?? "Drop a CSV here"}
+        </strong>
         <small>
-          {file
-            ? `${(file.size / 1024).toFixed(1)} KB${job ? ` · ${label(job.status)}` : ""}`
-            : "or choose a file"}
+          {job
+            ? `${(job.size_bytes / 1024).toFixed(1)} KB · ${label(job.status)} · v${job.version}`
+            : file
+              ? `${(file.size / 1024).toFixed(1)} KB`
+              : "or choose a file"}
         </small>
         {!job && (
           <label className="dash-button data-browse">
@@ -335,7 +648,7 @@ function ImportCard({
             <input
               type="file"
               accept=".csv,text/csv"
-              disabled={busy}
+              disabled={busy || !hasDatasetPerm}
               onChange={(e) => {
                 choose(e.target.files?.[0]);
                 e.target.value = "";
@@ -344,43 +657,79 @@ function ImportCard({
           </label>
         )}
       </div>
+
       {job && (
         <p className="drivers-hint">
-          {number(job.valid_rows)} valid · {number(job.invalid_rows)} invalid ·{" "}
-          {number(job.committed_rows)} imported
+          {number(job.total_rows)} rows · {number(job.valid_rows)} valid ·{" "}
+          {number(job.invalid_rows)} invalid · {number(job.committed_rows)}{" "}
+          imported
+          {job.failure_message ? ` · Failed: ${job.failure_message}` : ""}
         </p>
       )}
-      {errors.length > 0 && (
-        <table className="dash-table">
-          <thead>
-            <tr>
-              <th>Row</th>
-              <th>Column</th>
-              <th>Problem</th>
-            </tr>
-          </thead>
-          <tbody>
-            {errors.slice(0, 10).map((r, i) => (
-              <tr key={`${r.row}-${r.column}-${i}`}>
-                <td className="orders-num">{r.row}</td>
-                <td>{r.column}</td>
-                <td>{r.message}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      {job?.status === "VALIDATED" && (
+        <label className="data-field">
+          <span>Commit reason (audit log, min 3 chars)</span>
+          <input
+            value={reason}
+            maxLength={500}
+            disabled={busy}
+            placeholder="Reason for committing this import"
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
       )}
+
+      {displayedErrors.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="drivers-hint">
+            Showing {number(displayedErrors.length)} validation{" "}
+            {displayedErrors.length === 1 ? "error" : "errors"}
+            {loadingErrors ? " (loading full list…)" : ""}.
+          </p>
+          <div className="max-h-64 overflow-auto rounded-lg border border-[var(--line)]">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Row</th>
+                  <th>Column</th>
+                  <th>Code</th>
+                  <th>Problem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedErrors.map((r, i) => (
+                  <tr key={`${r.row}-${r.column ?? "row"}-${r.code}-${i}`}>
+                    <td className="orders-num">{number(r.row)}</td>
+                    <td>{r.column || "Whole row"}</td>
+                    <td>
+                      <code className="text-xs">{r.code}</code>
+                    </td>
+                    <td>{r.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {error && (
         <p className="order-error" role="alert">
           {error}
         </p>
       )}
-      {file && (
+
+      {(file || job) && (
         <button
           type="button"
           className="button primary"
-          disabled={busy}
-          onClick={next}
+          disabled={
+            busy ||
+            (!job && !hasDatasetPerm) ||
+            (job?.status === "VALIDATED" && reason.trim().length < 3)
+          }
+          onClick={nextAction}
         >
           {busy
             ? "Working…"
@@ -393,12 +742,15 @@ function ImportCard({
                   : "Start another import"}
         </button>
       )}
+
       <p className="drivers-hint">
         Required:{" "}
         {Array.isArray(template?.required_fields)
           ? template.required_fields.join(", ")
           : "see the template"}
-        . Driver imports create invitations, not approved drivers.
+        .{" "}
+        {template?.notes ||
+          "Driver imports create invitations, not approved drivers."}
       </p>
     </DashCard>
   );
@@ -411,58 +763,123 @@ function ExportCard({
 }: {
   period: ScreenProps["period"];
   actions: ScreenProps["actions"];
-  counts: Record<string, number>;
+  counts: Record<string, number | undefined>;
 }) {
-  const [set, setSet] = useState(exportSets[0].value);
+  const { activeMarket, can } = useWorkspace();
+  const permittedSets = exportSets.filter((e) => can(e.perm));
+  const [selectedSet, setSelectedSet] = useState(
+    permittedSets[0]?.value ?? exportSets[0].value,
+  );
   const [busy, setBusy] = useState(false);
-  const chosen = exportSets.find((e) => e.value === set) ?? exportSets[0];
-  const count = counts[set];
+
+  const chosen =
+    permittedSets.find((e) => e.value === selectedSet) ??
+    permittedSets[0] ??
+    null;
+  const count = chosen ? counts[chosen.value] : undefined;
 
   return (
-    <DashCard title="Export data" sub="A CSV generated from live records.">
+    <DashCard
+      title="Export data"
+      sub="Generate a frozen UTF-8 CSV snapshot (kept for 7 days)."
+    >
       <div
         className="data-export-options"
         role="radiogroup"
-        aria-label="Dataset"
+        aria-label="Export dataset"
       >
-        {exportSets.map((e) => (
-          <button
-            key={e.value}
-            type="button"
-            role="radio"
-            aria-checked={set === e.value}
-            className={"pricing-vehicle" + (set === e.value ? " active" : "")}
-            onClick={() => setSet(e.value)}
-          >
-            <strong>{e.name}</strong>
-            <small>{e.note}</small>
-          </button>
-        ))}
+        {exportSets.map((e) => {
+          const allowed = can(e.perm);
+          const active = chosen?.value === e.value;
+          return (
+            <button
+              key={e.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={!allowed}
+              className={
+                "pricing-vehicle" +
+                (active ? " active" : "") +
+                (!allowed ? " opacity-50" : "")
+              }
+              onClick={() => allowed && setSelectedSet(e.value)}
+            >
+              <strong>{e.name}</strong>
+              <small>{allowed ? e.note : `Requires ${e.perm}`}</small>
+            </button>
+          );
+        })}
+        <div
+          className="pricing-vehicle cursor-not-allowed opacity-65"
+          aria-disabled="true"
+        >
+          <strong className="flex items-center justify-between gap-2">
+            Driver settlements
+            <span className="order-pill wait">Coming soon</span>
+          </strong>
+          <small>
+            Payout settlement ledger exports (<code>driver_settlements</code>)
+            are not yet available.
+          </small>
+        </div>
       </div>
-      <p className="big-figure">
-        {count == null ? "Selected period" : number(count)}
-        <small>
-          {count == null ? "" : "records · "}
-          {chosen.note.toLowerCase()}
-        </small>
-      </p>
-      <button
-        type="button"
-        className="button primary live-refresh"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          await attempt(actions, async () => {
-            const n = await exportData(set, period);
-            actions.notify(`${number(n)} records exported.`);
-            actions.refresh();
-          });
-          setBusy(false);
-        }}
-      >
-        <Download size={14} aria-hidden="true" />{" "}
-        {busy ? "Generating…" : "Generate CSV"}
-      </button>
+
+      {chosen ? (
+        <>
+          <p className="big-figure">
+            {count == null
+              ? chosen.unscoped
+                ? "Global registry"
+                : "Selected period"
+              : number(count)}
+            <small>
+              {count == null ? "" : "records · "}
+              {chosen.unscoped
+                ? "all markets (unscoped)"
+                : activeMarket
+                  ? `${activeMarket.name} · ${chosen.note.toLowerCase()}`
+                  : chosen.note.toLowerCase()}
+            </small>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="button primary live-refresh"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                await attempt(actions, async () => {
+                  const n = chosen.unscoped
+                    ? await exportData(chosen.value, null)
+                    : await exportData(
+                        chosen.value,
+                        period,
+                        {},
+                        {
+                          marketId: activeMarket?.id,
+                        },
+                      );
+                  actions.notify(`${number(n)} records exported.`);
+                  actions.refresh();
+                });
+                setBusy(false);
+              }}
+            >
+              <Download size={14} aria-hidden="true" />{" "}
+              {busy ? "Generating…" : "Generate CSV"}
+            </button>
+            <span className="order-pill wait">Excel (.xlsx) · Coming soon</span>
+          </div>
+        </>
+      ) : (
+        <p className="dash-empty">
+          You hold <code>data.export</code>, but need at least one dataset
+          permission (<code>orders.manage</code>, <code>customers.manage</code>,{" "}
+          <code>partners.manage</code>, or <code>reports.read</code>) to export
+          records.
+        </p>
+      )}
     </DashCard>
   );
 }

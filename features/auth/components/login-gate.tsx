@@ -12,8 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import {
   changeAdminPassword,
-  clearAdminSession,
   loginWithPassword,
+  logoutAdmin,
 } from "@/lib/cms/auth";
 
 const signInSchema = z.object({
@@ -24,7 +24,10 @@ type SignInValues = z.infer<typeof signInSchema>;
 
 const changeSchema = z
   .object({
-    newPassword: z.string().min(10, "Use at least 10 characters."),
+    newPassword: z
+      .string()
+      .min(10, "Use at least 10 characters.")
+      .max(128, "Use at most 128 characters."),
     confirm: z.string(),
   })
   .refine((v) => v.newPassword === v.confirm, {
@@ -75,7 +78,7 @@ export function LoginGate({
                   onSignedIn();
                 }}
                 onCancel={() => {
-                  clearAdminSession();
+                  void logoutAdmin(false);
                   setTemporary(null);
                 }}
               />

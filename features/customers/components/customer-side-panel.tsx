@@ -7,6 +7,7 @@ import {
   query,
   rupees,
   useApi,
+  useWorkspace,
   type Actions,
   type Order,
   type Page,
@@ -31,7 +32,7 @@ export type Customer = {
   period_fare_revenue: string | null;
 };
 
-/** Selected customer: profile, period numbers and their latest orders. */
+/** Selected customer: profile, period numbers and their latest orders via `customer_id`. */
 export function CustomerSidePanel({
   customer,
   period,
@@ -41,20 +42,26 @@ export function CustomerSidePanel({
   period: ScreenProps["period"];
   actions: Actions;
 }) {
+  const { can, loaded } = useWorkspace();
+  const canOrders = loaded && can("orders.manage");
+
   // Fresh numbers for this customer (same fields as the list row, which shows until it loads).
   const detail = useApi<[Customer]>([
     `/admin/customers/${customer.id}?${query(period)}`,
   ]);
   const c = detail.data?.[0] ?? customer;
-  // The order register has no customer filter yet: search by the customer's phone, keep only their orders.
-  const digits = (c.phone_full ?? "").replace(/\D/g, "").slice(-10);
+
+  // Query orders directly by customer_id (no phone-digit workaround required).
   const orders = useApi<[Page<Order>]>(
-    [`/admin/order-register?${query(period, { q: digits, limit: "20" })}`],
-    digits.length === 10,
+    [
+      `/admin/order-register?${query(period, {
+        customer_id: customer.id,
+        limit: "10",
+      })}`,
+    ],
+    canOrders,
   );
-  const recent =
-    orders.data?.[0].items.filter((o) => o.customer.id === c.id).slice(0, 5) ??
-    [];
+  const recent = orders.data?.[0].items.slice(0, 8) ?? [];
 
   return (
     <div className="order-side">
@@ -105,9 +112,9 @@ export function CustomerSidePanel({
       </DashCard>
 
       <DashCard title="Recent orders" sub="In the selected period.">
-        {!digits ? (
+        {!canOrders ? (
           <p className="dash-empty">
-            Needs the full phone number to look up orders.
+            Requires <code>orders.manage</code> permission to view orders.
           </p>
         ) : !orders.data ? (
           <p className="dash-empty">{orders.error ?? "Loading…"}</p>

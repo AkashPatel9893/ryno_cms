@@ -1,30 +1,47 @@
 "use client";
 import { useState } from "react";
-import { useApi } from "@/lib/cms/client";
+import { useApi, useWorkspace } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import {
   FareCardEditor,
-  type Market,
   type VehicleType,
+  type ZoneOption,
 } from "./fare-card-editor";
 import { SurgeRules, TipSettings } from "./surge-and-tips";
 import { BookingLists } from "./booking-lists";
 
 export function PricingScreen({ actions }: ScreenProps) {
-  const state = useApi<[Market[], VehicleType[]]>([
-    "/admin/markets",
-    "/admin/vehicle-types",
-  ]);
-  const [marketId, setMarketId] = useState("");
-  const [vehicleId, setVehicleId] = useState("");
+  const {
+    activeMarket: market,
+    loaded: workspaceLoaded,
+    error: workspaceError,
+  } = useWorkspace();
+  const vehiclesState = useApi<[VehicleType[]]>(["/admin/vehicle-types"]);
+  const zonesState = useApi<[ZoneOption[]]>(
+    market ? [`/admin/markets/${market.id}/zones`] : [],
+    Boolean(market),
+  );
 
-  if (!state.data)
-    return <LoadState error={state.error} retry={actions.refresh} />;
-  const [markets, vehicles] = state.data;
-  const market = markets.find((m) => m.id === marketId) ?? markets[0];
+  const [vehicleId, setVehicleId] = useState("");
+  const [zoneId, setZoneId] = useState("");
+
+  if (!workspaceLoaded || !vehiclesState.data) {
+    return (
+      <LoadState
+        error={vehiclesState.error ?? workspaceError}
+        retry={actions.refresh}
+      />
+    );
+  }
+
+  const vehicles = vehiclesState.data[0];
   const vehicle = vehicles.find((v) => v.id === vehicleId) ?? vehicles[0];
   const unpriced = vehicles.filter((v) => !v.has_active_pricing);
+  const serviceableZones = (zonesState.data?.[0] ?? []).filter(
+    (z) => z.zone_type === "SERVICEABLE",
+  );
+  const selectedZone = serviceableZones.find((z) => z.id === zoneId) ?? null;
 
   return (
     <div className="orders">
@@ -37,21 +54,36 @@ export function PricingScreen({ actions }: ScreenProps) {
         </p>
       )}
 
-      <div className="pricing-pickers">
-        <label>
-          <span>Market</span>
-          <select
-            value={market?.id ?? ""}
-            onChange={(e) => setMarketId(e.target.value)}
-          >
-            {markets.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.code})
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {market && (
+        <div className="pricing-pickers">
+          <label>
+            <span>Market</span>
+            <input
+              type="text"
+              readOnly
+              aria-label="Active market"
+              value={`${market.name} (${market.code} · ${market.currency})`}
+              className="rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-1.5 text-sm text-[var(--ink)]"
+            />
+          </label>
+          <label>
+            <span>Fare card zone scope</span>
+            <select
+              aria-label="Fare card zone scope"
+              value={selectedZone?.id ?? ""}
+              onChange={(e) => setZoneId(e.target.value)}
+            >
+              <option value="">Market default</option>
+              {serviceableZones.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.name}
+                  {z.is_active ? "" : " (paused)"}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
 
       <div
         className="pricing-vehicles"
@@ -81,14 +113,15 @@ export function PricingScreen({ actions }: ScreenProps) {
       {market && vehicle ? (
         <>
           <FareCardEditor
-            key={market.id + vehicle.id}
+            key={`${market.id}:${selectedZone?.id ?? "market"}:${vehicle.id}`}
             market={market}
+            zone={selectedZone}
             vehicle={vehicle}
             actions={actions}
           />
           <div className="pricing-body">
             <SurgeRules
-              key={"surge" + market.id}
+              key={`surge:${market.id}`}
               market={market}
               vehicles={vehicles}
               actions={actions}

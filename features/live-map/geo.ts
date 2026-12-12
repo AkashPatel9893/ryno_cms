@@ -1,12 +1,35 @@
+/** Coerce numeric or Decimal-string coordinates safely. */
+export function toCoord(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 /** Is the point inside the polygon? Boundary points are [lat, lng], as the zones API sends them. */
-export function inside(lat: number, lng: number, boundary: [number, number][]) {
+export function inside(
+  lat: number | string,
+  lng: number | string,
+  boundary: [number | string, number | string][],
+) {
+  const latNum = toCoord(lat);
+  const lngNum = toCoord(lng);
+  if (latNum == null || lngNum == null || boundary.length < 3) return false;
   let hit = false;
   for (let i = 0, j = boundary.length - 1; i < boundary.length; j = i++) {
-    const [yi, xi] = boundary[i];
-    const [yj, xj] = boundary[j];
+    const yi = Number(boundary[i][0]);
+    const xi = Number(boundary[i][1]);
+    const yj = Number(boundary[j][0]);
+    const xj = Number(boundary[j][1]);
     if (
-      yi > lat !== yj > lat &&
-      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi
+      !Number.isFinite(yi) ||
+      !Number.isFinite(xi) ||
+      !Number.isFinite(yj) ||
+      !Number.isFinite(xj)
+    )
+      continue;
+    if (
+      yi > latNum !== yj > latNum &&
+      lngNum < ((xj - xi) * (latNum - yi)) / (yj - yi) + xi
     )
       hit = !hit;
   }
@@ -15,12 +38,12 @@ export function inside(lat: number, lng: number, boundary: [number, number][]) {
 
 type Positioned = {
   status: "FREE" | "ON_DELIVERY";
-  position: { lat: number; lng: number } | null;
+  position: { lat: number | string; lng: number | string } | null;
 };
 
 /** Online and free drivers inside each zone, by zone id. A driver in two overlapping zones counts in both. */
 export function driversByZone(
-  zones: { id: string; boundary: [number, number][] }[],
+  zones: { id: string; boundary: [number | string, number | string][] }[],
   drivers: Positioned[],
 ) {
   const counts = new Map<string, { online: number; free: number }>();

@@ -1,10 +1,12 @@
 "use client";
+
 import { useState } from "react";
 import { RotateCw } from "lucide-react";
 import {
   dateTime,
   post,
   useApi,
+  useWorkspace,
   type Actions,
   type Order,
 } from "@/lib/cms/client";
@@ -22,12 +24,13 @@ type Eligible = {
 };
 type EligibleResponse = { radius_meters: number; items: Eligible[] };
 
-const reasons = [
+const PRESET_REASONS = [
   "Manual ops dispatch",
   "Auto dispatch found no driver",
   "Customer asked for this driver",
   "Driver is closest to pickup",
 ];
+const CUSTOM_REASON = "__CUSTOM__";
 
 function initials(name: string) {
   return name
@@ -49,12 +52,19 @@ export function AssignPanel({
   order: Order;
   actions: Actions;
 }) {
-  const state = useApi<[EligibleResponse]>([
-    `/admin/orders/${order.id}/eligible-drivers`,
-  ]);
+  const { loaded, can, activeMarket } = useWorkspace();
+  const canDispatch = !loaded || can("dispatch.manage");
+  const canOrders = !loaded || can("orders.manage");
+  const tz = activeMarket?.timezone || "Asia/Kolkata";
+
+  const state = useApi<[EligibleResponse]>(
+    [`/admin/orders/${order.id}/eligible-drivers`],
+    canDispatch,
+  );
   const eligible = state.data?.[0];
   const [pick, setPick] = useState<string | null>(null);
-  const [reason, setReason] = useState(reasons[0]);
+  const [reasonChoice, setReasonChoice] = useState(PRESET_REASONS[0]);
+  const [customReason, setCustomReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const chosen =
@@ -62,7 +72,17 @@ export function AssignPanel({
     eligible?.items[0] ??
     null;
 
+  const effectiveReason = (
+    reasonChoice === CUSTOM_REASON ? customReason : reasonChoice
+  ).trim();
+  const reasonInvalid =
+    effectiveReason.length < 3 || effectiveReason.length > 500;
+
   async function run(task: () => Promise<void>) {
+    if (reasonInvalid) {
+      setError("Reason must be between 3 and 500 characters.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -78,11 +98,11 @@ export function AssignPanel({
     run(async () => {
       const res = await post<{ search_expires_at: string }>(
         `/admin/orders/${order.id}/redispatch`,
-        { reason },
+        { reason: effectiveReason },
       );
       actions.refresh();
       actions.notify(
-        `Auto dispatch restarted for ${order.order_number}. Searching until ${dateTime(res.search_expires_at)}.`,
+        `Auto dispatch restarted for ${order.order_number}. Searching until ${dateTime(res.search_expires_at, tz)}.`,
       );
     });
 
@@ -95,7 +115,11 @@ export function AssignPanel({
           : `Free drivers with a ${order.vehicle_type.name}.`
       }
     >
-      {!eligible ? (
+      {!canDispatch ? (
+        <p className="dash-empty">
+          Eligible driver lookup requires <code>dispatch.manage</code>.
+        </p>
+      ) : !eligible ? (
         <p className="dash-empty">{state.error ?? "Finding drivers…"}</p>
       ) : eligible.items.length === 0 ? (
         <p className="dash-empty">
@@ -140,28 +164,46 @@ export function AssignPanel({
 
       <label className="live-reason">
         <span>Reason</span>
-        <select value={reason} onChange={(e) => setReason(e.target.value)}>
-          {reasons.map((r) => (
-            <option key={r}>{r}</option>
+        <select
+          value={reasonChoice}
+          onChange={(e) => setReasonChoice(e.target.value)}
+        >
+          {PRESET_REASONS.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
           ))}
+          <option value={CUSTOM_REASON}>Custom reason…</option>
         </select>
       </label>
+      {reasonChoice === CUSTOM_REASON && (
+        <label className="live-reason">
+          <span>Custom dispatch reason (3–500 chars)</span>
+          <input
+            type="text"
+            maxLength={500}
+            placeholder="Enter why you are assigning or re-dispatching"
+            value={customReason}
+            onChange={(e) => setCustomReason(e.target.value)}
+          />
+        </label>
+      )}
       {error && (
         <p className="order-error" role="alert">
           {error}
         </p>
       )}
       <div className="pricing-actions">
-        {chosen && (
+        {chosen && canOrders && (
           <button
             type="button"
             className="button primary"
-            disabled={busy}
+            disabled={busy || reasonInvalid}
             onClick={() =>
               run(async () => {
                 await post(`/admin/orders/${order.id}/assign`, {
                   driver_id: chosen.driver_id,
-                  reason,
+                  reason: effectiveReason,
                 });
                 actions.refresh();
                 actions.notify(
@@ -173,14 +215,16 @@ export function AssignPanel({
             {busy ? "Working…" : `Assign ${chosen.name}`}
           </button>
         )}
-        <button
-          type="button"
-          className="button pricing-icon-button"
-          disabled={busy}
-          onClick={redispatch}
-        >
-          <RotateCw size={14} aria-hidden="true" /> Re-run auto dispatch
-        </button>
+        {canDispatch && (
+          <button
+            type="button"
+            className="button pricing-icon-button"
+            disabled={busy || reasonInvalid}
+            onClick={redispatch}
+          >
+            <RotateCw size={14} aria-hidden="true" /> Re-run auto dispatch
+          </button>
+        )}
       </div>
     </DashCard>
   );

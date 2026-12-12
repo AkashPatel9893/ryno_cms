@@ -14,11 +14,9 @@ export type VehicleType = {
   cargo_length_cm: number | null;
   cargo_width_cm: number | null;
   cargo_height_cm: number | null;
-  sort_order: number;
-  /** Shown first and larger in the customer app. Missing until the backend supports it. */
-  is_recommended?: boolean;
-  /** False means activating the type is refused until pricing is set up. */
-  has_active_pricing: boolean;
+  sort_order: number | null;
+  /** False means activating the type is refused until pricing is set up. Absent on public `/vehicle-types`. */
+  has_active_pricing?: boolean;
 };
 
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -38,6 +36,15 @@ function sendVehicleImage(vehicleTypeId: string, file: File) {
     method: "POST",
     body: form,
   });
+}
+
+function parseOptionalCargoCm(form: FormData, name: string): number | null {
+  const raw = String(form.get(name) || "").trim();
+  if (!raw) return null;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0)
+    throw new Error("Cargo dimensions must be whole centimetres above zero.");
+  return value;
 }
 
 export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
@@ -63,24 +70,31 @@ export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
         label: "Maximum payload (kg)",
         required: true,
         type: "number",
+        min: "0.01",
         value: String(Number(vehicle.max_payload_kg)),
       },
       {
         name: "cargo_length_cm",
-        label: "Cargo length (cm)",
+        label: "Cargo length (cm, optional)",
         type: "number",
+        min: "1",
+        step: "1",
         value: dimension(vehicle.cargo_length_cm),
       },
       {
         name: "cargo_width_cm",
-        label: "Cargo width (cm)",
+        label: "Cargo width (cm, optional)",
         type: "number",
+        min: "1",
+        step: "1",
         value: dimension(vehicle.cargo_width_cm),
       },
       {
         name: "cargo_height_cm",
-        label: "Cargo height (cm)",
+        label: "Cargo height (cm, optional)",
         type: "number",
+        min: "1",
+        step: "1",
         value: dimension(vehicle.cargo_height_cm),
       },
       {
@@ -88,16 +102,8 @@ export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
         label: "Sort order (lowest shows first)",
         required: true,
         type: "number",
-        value: String(vehicle.sort_order),
-      },
-      {
-        name: "is_recommended",
-        label: "Recommended (shown first and larger in the customer app)",
-        options: [
-          { value: "no", label: "No" },
-          { value: "yes", label: "Yes" },
-        ],
-        value: vehicle.is_recommended ? "yes" : "no",
+        step: "1",
+        value: String(vehicle.sort_order ?? 0),
       },
     ],
     submitLabel: "Save changes",
@@ -105,36 +111,21 @@ export function editVehicleTypeDialog(actions: Actions, vehicle: VehicleType) {
       const displayName = String(form.get("display_name") || "").trim();
       const payload = Number(form.get("max_payload_kg"));
       const sortOrder = Number(form.get("sort_order"));
-      const recommended = form.get("is_recommended") === "yes";
-      const backendHasRecommended = "is_recommended" in vehicle;
-      if (recommended && !backendHasRecommended)
-        throw new Error(
-          "The backend cannot save Recommended yet. It is listed in BACKEND_TODO.md.",
-        );
       if (!displayName || displayName.length > 100)
         throw new Error("Enter a display name of up to 100 characters.");
       if (!Number.isFinite(payload) || payload <= 0)
         throw new Error("Enter a payload greater than zero.");
-      if (!Number.isInteger(sortOrder) || sortOrder < 0)
-        throw new Error("Enter a whole sort order of zero or more.");
-      const size = (name: string) => {
-        const raw = String(form.get(name) || "").trim();
-        if (!raw) return null;
-        const value = Number(raw);
-        if (!Number.isInteger(value) || value <= 0)
-          throw new Error("Cargo sizes must be whole centimetres above zero.");
-        return value;
-      };
+      if (!Number.isInteger(sortOrder))
+        throw new Error("Enter a whole number for sort order.");
       await api(`/admin/vehicle-types/${vehicle.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           display_name: displayName,
           max_payload_kg: payload,
-          cargo_length_cm: size("cargo_length_cm"),
-          cargo_width_cm: size("cargo_width_cm"),
-          cargo_height_cm: size("cargo_height_cm"),
+          cargo_length_cm: parseOptionalCargoCm(form, "cargo_length_cm"),
+          cargo_width_cm: parseOptionalCargoCm(form, "cargo_width_cm"),
+          cargo_height_cm: parseOptionalCargoCm(form, "cargo_height_cm"),
           sort_order: sortOrder,
-          ...(backendHasRecommended ? { is_recommended: recommended } : {}),
         }),
       });
       actions.refresh();
@@ -155,8 +146,8 @@ export function toggleVehicleTypeDialog(
         {activating
           ? "Customers will see this vehicle type and drivers can be matched to it."
           : "Customers will no longer see this vehicle type. Existing bookings are not affected."}
-        {activating && !vehicle.has_active_pricing
-          ? " This type has no active pricing, so the backend will refuse until pricing is configured."
+        {activating && vehicle.has_active_pricing === false
+          ? " This type has no active market-level pricing, so the backend will refuse until pricing is configured."
           : ""}
       </p>
     ),
@@ -178,16 +169,16 @@ export function createVehicleTypeDialog(actions: Actions) {
     title: "Add vehicle type",
     body: (
       <p>
-        This creates an active vehicle type visible in the apps. Configure its
-        pricing separately before customers book it. Without an image it uses
-        the backend default picture.
+        Creates an inactive vehicle type so unpriced vehicles never go live
+        immediately. Configure a market-level fare card on Pricing, then
+        activate it here. Without an image it uses the backend default picture.
       </p>
     ),
     fields: [
       { name: "display_name", label: "Display name", required: true },
       {
         name: "code",
-        label: "Unique code (uppercase letters, numbers or underscores)",
+        label: "Unique code (2–32 uppercase letters, numbers or underscores)",
         required: true,
       },
       {
@@ -204,7 +195,37 @@ export function createVehicleTypeDialog(actions: Actions) {
       {
         name: "max_payload_kg",
         label: "Maximum payload (kg)",
+        type: "number",
+        min: "0.01",
         required: true,
+      },
+      {
+        name: "cargo_length_cm",
+        label: "Cargo length (cm, optional)",
+        type: "number",
+        min: "1",
+        step: "1",
+      },
+      {
+        name: "cargo_width_cm",
+        label: "Cargo width (cm, optional)",
+        type: "number",
+        min: "1",
+        step: "1",
+      },
+      {
+        name: "cargo_height_cm",
+        label: "Cargo height (cm, optional)",
+        type: "number",
+        min: "1",
+        step: "1",
+      },
+      {
+        name: "sort_order",
+        label: "Sort order (lowest shows first)",
+        type: "number",
+        step: "1",
+        value: "0",
       },
       {
         name: "requires_commercial_permit",
@@ -236,6 +257,8 @@ export function createVehicleTypeDialog(actions: Actions) {
         .toUpperCase();
       const displayName = String(form.get("display_name") || "").trim();
       const capacity = Number(form.get("max_payload_kg"));
+      const sortRaw = String(form.get("sort_order") || "0").trim();
+      const sortOrder = sortRaw === "" ? 0 : Number(sortRaw);
       if (!/^[A-Z0-9_]{2,32}$/.test(code))
         throw new Error(
           "Use 2–32 letters, numbers or underscores for the code.",
@@ -244,6 +267,11 @@ export function createVehicleTypeDialog(actions: Actions) {
         throw new Error("Enter a display name of up to 100 characters.");
       if (!Number.isFinite(capacity) || capacity <= 0)
         throw new Error("Enter a payload greater than zero.");
+      if (!Number.isInteger(sortOrder))
+        throw new Error("Sort order must be a whole number.");
+      const cargoLength = parseOptionalCargoCm(form, "cargo_length_cm");
+      const cargoWidth = parseOptionalCargoCm(form, "cargo_width_cm");
+      const cargoHeight = parseOptionalCargoCm(form, "cargo_height_cm");
       const image = form.get("image");
       const imageFile = image instanceof File && image.size > 0 ? image : null;
       if (imageFile) assertImageFile(imageFile);
@@ -252,11 +280,15 @@ export function createVehicleTypeDialog(actions: Actions) {
         display_name: displayName,
         category: form.get("category"),
         max_payload_kg: capacity,
+        cargo_length_cm: cargoLength,
+        cargo_width_cm: cargoWidth,
+        cargo_height_cm: cargoHeight,
+        sort_order: sortOrder,
         requires_commercial_permit:
           form.get("requires_commercial_permit") === "true",
         requires_fitness_certificate:
           form.get("requires_fitness_certificate") === "true",
-        is_active: true,
+        is_active: false,
       });
       if (imageFile) {
         try {
@@ -264,7 +296,7 @@ export function createVehicleTypeDialog(actions: Actions) {
         } catch (err) {
           actions.refresh();
           actions.notify(
-            `Vehicle type created, but the image upload failed: ${
+            `Vehicle type created (inactive), but the image upload failed: ${
               err instanceof Error ? err.message : "unknown error"
             }. Use Upload image to retry.`,
           );
@@ -273,7 +305,7 @@ export function createVehicleTypeDialog(actions: Actions) {
       }
       actions.refresh();
       actions.notify(
-        "Vehicle type created. Configure pricing before accepting bookings.",
+        "Vehicle type created as inactive. Configure a market fare card on Pricing, then activate it.",
       );
     },
   });
@@ -290,31 +322,34 @@ export function createMarketDialog(actions: Actions) {
     fields: [
       {
         name: "code",
-        label: "Market code (e.g. BLR, DEL, BOM)",
+        label: "Market code (2–16 chars: A–Z, 0–9, _, e.g. BLR, DEL, BOM)",
         required: true,
+        placeholder: "BLR",
       },
       {
         name: "name",
         label: "Market name (e.g. Bengaluru, Delhi NCR)",
         required: true,
+        placeholder: "Bengaluru",
+      },
+      {
+        name: "state",
+        label: "State (e.g. Karnataka, Maharashtra)",
+        required: true,
+        placeholder: "Karnataka",
       },
       {
         name: "currency",
-        label: "Currency",
+        label: "Currency (3-letter ISO code)",
         required: true,
         value: "INR",
+        placeholder: "INR",
       },
       {
         name: "timezone",
         label: "Timezone",
         required: true,
         value: "Asia/Kolkata",
-      },
-      {
-        name: "country_code",
-        label: "Country code",
-        required: true,
-        value: "IN",
       },
     ],
     submitLabel: "Create market",
@@ -323,23 +358,32 @@ export function createMarketDialog(actions: Actions) {
         .trim()
         .toUpperCase();
       const name = String(form.get("name") || "").trim();
+      const state = String(form.get("state") || "").trim();
       const currency = String(form.get("currency") || "INR")
         .trim()
         .toUpperCase();
       const timezone = String(form.get("timezone") || "Asia/Kolkata").trim();
-      const country = String(form.get("country_code") || "IN")
-        .trim()
-        .toUpperCase();
 
-      if (code.length < 2) throw new Error("Enter a valid market code.");
-      if (!name) throw new Error("Market name is required.");
+      if (!/^[A-Z0-9_]{2,16}$/.test(code))
+        throw new Error(
+          "Market code must be 2–16 uppercase letters, numbers, or underscores.",
+        );
+      if (!name || name.length > 100)
+        throw new Error("Market name is required (1–100 characters).");
+      if (!state || state.length > 100)
+        throw new Error("State is required (1–100 characters).");
+      if (!/^[A-Z]{3}$/.test(currency))
+        throw new Error(
+          "Currency must be a 3-letter uppercase code (e.g. INR).",
+        );
+      if (!timezone) throw new Error("Timezone is required.");
 
       await post("/admin/markets", {
         code,
         name,
+        state,
         currency,
         timezone,
-        country_code: country,
       });
       actions.refresh();
       actions.notify(`Market ${name} (${code}) created.`);

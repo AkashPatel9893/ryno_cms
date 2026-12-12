@@ -8,7 +8,13 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
-import { label, useApi, type Order, type Page } from "@/lib/cms/client";
+import {
+  label,
+  useApi,
+  useWorkspace,
+  type Order,
+  type Page,
+} from "@/lib/cms/client";
 import { openRecord, type RecordKind } from "@/lib/cms/open-record";
 import { navGroups } from "@/components/cms/navigation";
 import type { Driver } from "@/features/partners/components/driver-pills";
@@ -69,6 +75,7 @@ export function CommandSearch() {
 
 function SearchDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
+  const { loaded, can, canAny } = useWorkspace();
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [index, setIndex] = useState(0);
@@ -76,16 +83,31 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   const ready = q.length >= 2;
   const enc = encodeURIComponent(q);
 
-  // No dates: search covers every record, not just the reporting period.
-  const found = useApi<[Page<Order>, Page<Driver>, Page<Customer>]>(
-    ready
-      ? [
-          `/admin/order-register?q=${enc}&limit=${LIMIT}`,
-          `/admin/drivers?q=${enc}&limit=${LIMIT}`,
-          `/admin/customers?q=${enc}&limit=${LIMIT}`,
-        ]
+  const canOrders = loaded && can("orders.manage");
+  const canDrivers = loaded && can("drivers.manage");
+  const canCustomers = loaded && can("customers.manage");
+  const looksLikeOrderNumber = /^ORD-[A-Z0-9-]+$/i.test(q);
+
+  // Separate permission-gated queries so missing one permission never crashes search.
+  const ordersRes = useApi<[Page<Order>]>(
+    ready ? [`/admin/order-register?q=${enc}&limit=${LIMIT}`] : [],
+    ready && canOrders,
+  );
+  const exactOrderRes = useApi<
+    [{ order?: { id: string; order_number: string; status: string } }]
+  >(
+    looksLikeOrderNumber
+      ? [`/admin/orders/by-number/${encodeURIComponent(q.toUpperCase())}`]
       : [],
-    ready,
+    looksLikeOrderNumber && canOrders,
+  );
+  const driversRes = useApi<[Page<Driver>]>(
+    ready ? [`/admin/drivers?q=${enc}&limit=${LIMIT}`] : [],
+    ready && canDrivers,
+  );
+  const customersRes = useApi<[Page<Customer>]>(
+    ready ? [`/admin/customers?q=${enc}&limit=${LIMIT}`] : [],
+    ready && canCustomers,
   );
 
   useEffect(() => {
@@ -102,7 +124,11 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     const screens: Result[] = needle
       ? navGroups
           .flatMap((g) => g.items)
-          .filter((i) => i.label.toLowerCase().includes(needle))
+          .filter(
+            (i) =>
+              (!loaded || canAny(...i.requiredPerms)) &&
+              i.label.toLowerCase().includes(needle),
+          )
           .map((i) => ({
             key: "screen-" + i.slug,
             group: "Screens",
@@ -114,25 +140,50 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
             },
           }))
       : [];
-    if (!found.data || !ready) return screens;
-    const [orders, drivers, customers] = found.data;
+    if (!ready) return screens;
+
+    const orderItems = ordersRes.data?.[0]?.items ?? [];
+    const seenOrderIds = new Set(orderItems.map((o) => o.id));
+    const exactOrder = exactOrderRes.data?.[0]?.order;
+    const exactOrderResults: Result[] =
+      exactOrder && !seenOrderIds.has(exactOrder.id)
+        ? [
+            {
+              key: "order-exact-" + exactOrder.id,
+              group: "Orders",
+              title: exactOrder.order_number,
+              detail: `Exact match (all dates) · ${label(exactOrder.status)}`,
+              go: () => {
+                router.push(
+                  `/orders?q=${encodeURIComponent(exactOrder.order_number)}`,
+                );
+                onClose();
+              },
+            },
+          ]
+        : [];
+
+    const driverItems = driversRes.data?.[0]?.items ?? [];
+    const customerItems = customersRes.data?.[0]?.items ?? [];
+
     return [
       ...screens,
-      ...orders.items.map((o) => ({
+      ...exactOrderResults,
+      ...orderItems.map((o) => ({
         key: "order-" + o.id,
         group: "Orders",
         title: o.order_number,
         detail: `${o.customer.display_name} · ${o.route.pickup_label} → ${o.route.drop_label} · ${label(o.status)}`,
         go: open("order", o, "orders"),
       })),
-      ...drivers.items.map((d) => ({
+      ...driverItems.map((d) => ({
         key: "driver-" + d.id,
         group: "Drivers",
         title: [d.first_name, d.last_name].filter(Boolean).join(" "),
         detail: `${d.driver_number} · ${d.phone_masked} · ${label(d.account_status)}`,
         go: open("driver", d, "partners"),
       })),
-      ...customers.items.map((c) => ({
+      ...customerItems.map((c) => ({
         key: "customer-" + c.id,
         group: "Customers",
         title: c.display_name,
@@ -140,9 +191,24 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
         go: open("customer", c, "customers"),
       })),
     ];
-  }, [found.data, ready, text, router, onClose]);
+  }, [
+    ordersRes.data,
+    exactOrderRes.data,
+    driversRes.data,
+    customersRes.data,
+    ready,
+    text,
+    loaded,
+    canAny,
+    router,
+    onClose,
+  ]);
 
   const active = Math.min(index, Math.max(0, results.length - 1));
+  const loadingAny =
+    (canOrders && ordersRes.loading) ||
+    (canDrivers && driversRes.loading) ||
+    (canCustomers && customersRes.loading);
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key === "Escape") onClose();
@@ -159,16 +225,14 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   };
 
   const status = !text.trim()
-    ? "Type an order number, name, phone digits or email."
+    ? "Type an order number (e.g. ORD-…), name, phone digits or screen."
     : text.trim().length < 2
       ? "Type at least 2 characters."
-      : found.error
-        ? `Search failed: ${found.error}`
-        : found.loading || q !== text.trim()
-          ? "Searching…"
-          : results.length === 0
-            ? `Nothing found for "${text.trim()}".`
-            : null;
+      : loadingAny || q !== text.trim()
+        ? "Searching…"
+        : results.length === 0
+          ? `Nothing found for "${text.trim()}".`
+          : null;
 
   return (
     <div className="search-scrim" onMouseDown={onClose}>

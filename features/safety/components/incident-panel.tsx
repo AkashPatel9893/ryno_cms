@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Phone } from "lucide-react";
 import {
@@ -7,9 +7,9 @@ import {
   label,
   post,
   useApi,
+  useWorkspace,
   type Actions,
   type Page,
-  type Row,
 } from "@/lib/cms/client";
 import { DashCard } from "@/components/cms/ops-ui";
 
@@ -29,6 +29,7 @@ export type IncidentItem = {
   created_at: string;
   closed_at: string | null;
 };
+
 type Party = {
   role: string;
   user_id: string;
@@ -36,6 +37,16 @@ type Party = {
   phone_masked: string;
   phone_full?: string | null;
 };
+
+type LogEntry = {
+  event_type: string;
+  actor_type: string;
+  actor_user_id: string | null;
+  note: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+};
+
 type Detail = IncidentItem & {
   description: string | null;
   raiser: Party;
@@ -44,8 +55,8 @@ type Detail = IncidentItem & {
   trip: { trip_number: string; status: string } | null;
   vehicle: {
     registration_number: string;
-    make: string;
-    model: string;
+    make: string | null;
+    model: string | null;
     vehicle_type_name: string;
   } | null;
   where_they_are: {
@@ -68,16 +79,18 @@ type Detail = IncidentItem & {
   >;
   resolution_note: string | null;
   version: number;
-  log: {
-    event_type: string;
-    actor_type: string;
-    note: string | null;
-    details: Record<string, unknown>;
-    created_at: string;
-  }[];
+  log: LogEntry[];
 };
 
-type Staff = { id: string; name: string | null; phone: string; status: string };
+type Staff = {
+  id: string;
+  name: string | null;
+  email?: string | null;
+  phone: string;
+  status: string;
+  role_code?: string | null;
+  role_codes?: string[];
+};
 
 const STEPS = [
   { item: "REACH_DRIVER", text: "Reached the driver" },
@@ -87,13 +100,69 @@ const STEPS = [
 ];
 const GOODS = ["CONTINUE", "RETURN", "REASSIGN"];
 
-function logText(entry: Detail["log"][number]) {
-  const d = entry.details;
-  if (entry.event_type === "CHECKLIST_UPDATED")
-    return `${label(d.item)} ${d.done ? "done" : "undone"}${d.goods_decision ? ` (${label(d.goods_decision)})` : ""}`;
-  if (entry.event_type === "CLOSED")
-    return `${label(d.outcome)}${entry.note ? `: ${entry.note}` : ""}`;
-  return entry.note ?? "";
+function canHandleSafety(staff: Staff): boolean {
+  const roles =
+    staff.role_codes && staff.role_codes.length > 0
+      ? staff.role_codes
+      : staff.role_code
+        ? [staff.role_code]
+        : [];
+  return roles.some(
+    (r) => r === "ADMIN_SUPER" || r === "OPS_AGENT" || r.includes("SAFETY"),
+  );
+}
+
+function formatDetailValue(val: unknown): string {
+  if (val === null || val === undefined) return "—";
+  if (typeof val === "boolean") return val ? "Yes" : "No";
+  if (typeof val === "string" || typeof val === "number") return String(val);
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
+function logSummary(
+  entry: LogEntry,
+  staffById: ReadonlyMap<string, Staff>,
+  myId: string | null,
+): { text: string; extraDetails: [string, unknown][] } {
+  const d = entry.details ?? {};
+  const consumedKeys = new Set<string>();
+  let text = entry.note ?? "";
+
+  if (entry.event_type === "CHECKLIST_UPDATED") {
+    consumedKeys.add("item");
+    consumedKeys.add("done");
+    consumedKeys.add("goods_decision");
+    consumedKeys.add("by");
+    consumedKeys.add("at");
+    text = `${label(d.item)} ${d.done ? "done" : "undone"}${d.goods_decision ? ` (${label(d.goods_decision)})` : ""}`;
+  } else if (entry.event_type === "CLOSED") {
+    consumedKeys.add("outcome");
+    text = `${label(d.outcome)}${entry.note ? `: ${entry.note}` : ""}`;
+  } else if (entry.event_type === "ASSIGNED") {
+    consumedKeys.add("assigned_to_user_id");
+    const targetId =
+      typeof d.assigned_to_user_id === "string" ? d.assigned_to_user_id : null;
+    const targetName = targetId
+      ? targetId === myId
+        ? "you"
+        : staffById.get(targetId)?.name ||
+          staffById.get(targetId)?.phone ||
+          `admin ${targetId.slice(0, 8)}`
+      : null;
+    text = targetName
+      ? `Assigned to ${targetName}`
+      : (entry.note ?? "Assigned");
+  }
+
+  const extraDetails = Object.entries(d).filter(
+    ([k, v]) =>
+      !consumedKeys.has(k) && v !== null && v !== undefined && v !== "",
+  );
+  return { text, extraDetails };
 }
 
 function PartyLine({ title, party }: { title: string; party: Party | null }) {
@@ -115,13 +184,31 @@ export function IncidentPanel({
   item: IncidentItem;
   actions: Actions;
 }) {
+  const { user, can, loaded } = useWorkspace();
+  const myId = user?.id ?? null;
+  const canStaff = loaded && can("staff.manage");
+
   const state = useApi<[Detail]>([`/admin/incidents/${item.id}`]);
-  const me = useApi<[{ user: Row }]>(["/admin/workspace"]);
-  const myId = me.data?.[0].user.id;
-  const staff = useApi<[Page<Staff>]>(["/admin/staff?status=ACTIVE&limit=100"]);
-  const people = (staff.data?.[0].items ?? []).filter(
-    (s) => s.status === "ACTIVE" || s.id === item.assigned_to_user_id,
+  // Gate /admin/staff strictly on staff.manage so OPS/Safety-only agents never hit 403.
+  const staff = useApi<[Page<Staff>]>(
+    ["/admin/staff?status=ACTIVE&limit=100"],
+    canStaff,
   );
+  const allStaff = useMemo(() => staff.data?.[0].items ?? [], [staff.data]);
+  const staffById = useMemo(
+    () => new Map(allStaff.map((s) => [s.id, s])),
+    [allStaff],
+  );
+  const eligiblePeople = useMemo(
+    () =>
+      allStaff.filter(
+        (s) =>
+          (s.status === "ACTIVE" && canHandleSafety(s)) ||
+          s.id === item.assigned_to_user_id,
+      ),
+    [allStaff, item.assigned_to_user_id],
+  );
+
   const [note, setNote] = useState("");
   const [outcome, setOutcome] = useState("RESOLVED");
   const [busy, setBusy] = useState("");
@@ -129,6 +216,7 @@ export function IncidentPanel({
   const detail = state.data?.[0];
   const open = (detail?.status ?? item.status) === "OPEN";
   const urgent = item.type === "SOS" && open;
+  const assignedTo = detail?.assigned_to_user_id ?? item.assigned_to_user_id;
 
   const run = async (
     what: string,
@@ -155,7 +243,25 @@ export function IncidentPanel({
 
   const where = detail?.where_they_are;
   const nameOf = (s: Staff) =>
-    `${s.name || s.phone}${s.id === myId ? " (you)" : ""}`;
+    `${s.name || s.email || s.phone}${s.id === myId ? " (you)" : ""}`;
+
+  const actorLabel = (entry: LogEntry): string => {
+    if (entry.actor_user_id && entry.actor_user_id === myId) {
+      return `${label(entry.actor_type)} (you)`;
+    }
+    if (entry.actor_user_id) {
+      const matched = staffById.get(entry.actor_user_id);
+      if (matched?.name || matched?.email) {
+        return `${label(entry.actor_type)} · ${matched.name || matched.email}`;
+      }
+      return `${label(entry.actor_type)} · ${entry.actor_user_id.slice(0, 8)}`;
+    }
+    return label(entry.actor_type);
+  };
+
+  const vehicleMakeModel = detail?.vehicle
+    ? [detail.vehicle.make, detail.vehicle.model].filter(Boolean).join(" ")
+    : "";
 
   return (
     <div className="safety-detail">
@@ -171,14 +277,16 @@ export function IncidentPanel({
           </small>
         </div>
         <div className="safety-banner-actions">
-          {open && (
+          {open && canStaff && (
             <label className="safety-owner">
               <span>Owner</span>
               <select
-                value={item.assigned_to_user_id ?? ""}
+                value={assignedTo ?? ""}
                 disabled={busy !== "" || !detail || !staff.data}
                 onChange={(e) => {
-                  const who = people.find((s) => s.id === e.target.value);
+                  const who = eligiblePeople.find(
+                    (s) => s.id === e.target.value,
+                  );
                   if (!who) return;
                   void run(
                     "owner",
@@ -188,16 +296,16 @@ export function IncidentPanel({
                   );
                 }}
               >
-                {!item.assigned_to_user_id && (
-                  <option value="">Nobody yet</option>
-                )}
-                {item.assigned_to_user_id &&
-                  !people.some((s) => s.id === item.assigned_to_user_id) && (
-                    <option value={item.assigned_to_user_id}>
-                      Another admin
+                {!assignedTo && <option value="">Nobody yet</option>}
+                {assignedTo &&
+                  !eligiblePeople.some((s) => s.id === assignedTo) && (
+                    <option value={assignedTo}>
+                      {assignedTo === myId
+                        ? "You"
+                        : `Admin ${assignedTo.slice(0, 8)}`}
                     </option>
                   )}
-                {people.map((s) => (
+                {eligiblePeople.map((s) => (
                   <option key={s.id} value={s.id}>
                     {nameOf(s)}
                   </option>
@@ -205,7 +313,10 @@ export function IncidentPanel({
               </select>
             </label>
           )}
-          {open && item.assigned_to_user_id !== myId && (
+          {open && !canStaff && assignedTo && assignedTo === myId && (
+            <span className="order-pill good">Assigned to you</span>
+          )}
+          {open && assignedTo !== myId && (
             <button
               type="button"
               className="dash-button"
@@ -214,7 +325,7 @@ export function IncidentPanel({
                 run("claim", "assign", {}, `${item.incident_number} is yours.`)
               }
             >
-              {busy === "claim" ? "Taking…" : "Take it"}
+              {busy === "claim" ? "Assigning…" : "Assign to me"}
             </button>
           )}
           <button
@@ -258,8 +369,8 @@ export function IncidentPanel({
             {detail.vehicle && (
               <p className="safety-description">
                 <strong>Vehicle:</strong> {detail.vehicle.registration_number} ·{" "}
-                {detail.vehicle.vehicle_type_name} ({detail.vehicle.make}{" "}
-                {detail.vehicle.model})
+                {detail.vehicle.vehicle_type_name}
+                {vehicleMakeModel ? ` (${vehicleMakeModel})` : ""}
               </p>
             )}
             {detail.trip && (
@@ -389,21 +500,40 @@ export function IncidentPanel({
               <p className="dash-empty">Nothing logged yet.</p>
             ) : (
               <ol className="safety-log">
-                {detail.log.map((entry, i) => (
-                  <li key={entry.created_at + i}>
-                    <time>{dateTime(entry.created_at)}</time>
-                    <div>
-                      <span
-                        className={
-                          entry.actor_type === "ADMIN" ? "internal" : ""
-                        }
-                      >
-                        {label(entry.event_type)} · {label(entry.actor_type)}
-                      </span>
-                      {logText(entry) && <p>{logText(entry)}</p>}
-                    </div>
-                  </li>
-                ))}
+                {detail.log.map((entry, i) => {
+                  const { text, extraDetails } = logSummary(
+                    entry,
+                    staffById,
+                    myId,
+                  );
+                  return (
+                    <li key={entry.created_at + i}>
+                      <time>{dateTime(entry.created_at)}</time>
+                      <div>
+                        <span
+                          className={
+                            entry.actor_type === "ADMIN" ? "internal" : ""
+                          }
+                        >
+                          {label(entry.event_type)} · {actorLabel(entry)}
+                        </span>
+                        {text && <p>{text}</p>}
+                        {extraDetails.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {extraDetails.map(([k, v]) => (
+                              <span
+                                key={k}
+                                className="rounded border border-[var(--line)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                              >
+                                {label(k)}: {formatDetailValue(v)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             )}
             {!open && detail.resolution_note && (

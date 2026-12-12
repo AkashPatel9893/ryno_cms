@@ -1,4 +1,5 @@
 "use client";
+
 import { useState } from "react";
 import {
   dateTime,
@@ -7,6 +8,7 @@ import {
   RequestError,
   rupees,
   useApi,
+  useWorkspace,
   type Actions,
 } from "@/lib/cms/client";
 import { LoadState, Pager } from "@/components/cms/ui";
@@ -17,10 +19,17 @@ type Refund = {
   id: string;
   refund_reference: string;
   status: string;
+  kind?: string;
+  destination?: string;
   amount: string;
+  currency?: string;
   reason: string;
   order_number: string;
-  customer: { name: string | null; phone_masked: string };
+  customer: {
+    name: string | null;
+    phone_masked: string;
+    phone_full?: string | null;
+  };
   requested_by: Admin | null;
   approved_by: Admin | null;
   rejected_by: Admin | null;
@@ -38,19 +47,26 @@ type RefundPage = {
 const statuses = [
   { value: "PENDING_APPROVAL", name: "Waiting for approval" },
   { value: "", name: "All refunds" },
+  { value: "REQUESTED", name: "Requested" },
   { value: "PROCESSING", name: "Processing" },
   { value: "PROCESSED", name: "Refunded" },
-  { value: "REJECTED", name: "Rejected" },
   { value: "FAILED", name: "Failed" },
   { value: "NEEDS_ATTENTION", name: "Needs attention" },
+  { value: "REJECTED", name: "Rejected" },
+  { value: "CLOSED", name: "Closed" },
 ];
+
+const RETRYABLE_STATUSES = new Set(["FAILED", "NEEDS_ATTENTION", "PROCESSING"]);
+const CLOSABLE_STATUSES = new Set(["FAILED", "NEEDS_ATTENTION"]);
 
 const tone = (status: string) =>
   status === "PROCESSED"
     ? "good"
     : ["REJECTED", "FAILED", "NEEDS_ATTENTION"].includes(status)
       ? "bad"
-      : "live";
+      : status === "CLOSED"
+        ? "wait"
+        : "live";
 
 const who = (a: Admin | null) => (a ? a.name || a.phone_masked : "—");
 
@@ -60,21 +76,36 @@ function decisionError(error: unknown) {
   return error instanceof Error ? error : new Error("Request failed.");
 }
 
+function validateReason(raw: FormDataEntryValue | null) {
+  const reason = String(raw || "").trim();
+  if (reason.length < 3)
+    throw new Error("Give a reason (at least 3 characters).");
+  if (reason.length > 500)
+    throw new Error("Reason must be 500 characters or fewer.");
+  return reason;
+}
+
 function decide(actions: Actions, r: Refund, approve: boolean) {
   actions.dialog({
-    title: `${approve ? "Approve" : "Reject"} ${rupees(r.amount)} refund`,
+    title: `${approve ? "Approve" : "Reject"} ${rupees(r.amount, r.currency)} refund`,
     body: (
       <p className="muted">
-        {r.order_number} · {r.customer.name || r.customer.phone_masked} ·
+        {r.order_number} · {r.refund_reference} ·{" "}
+        {r.customer.name || r.customer.phone_full || r.customer.phone_masked} ·
         requested by {who(r.requested_by)}: “{r.reason}”
       </p>
     ),
-    fields: [{ name: "reason", label: "Reason", required: true }],
+    fields: [
+      {
+        name: "reason",
+        label: "Reason (3–500 characters)",
+        required: true,
+        placeholder: "Max 500 characters",
+      },
+    ],
     submitLabel: approve ? "Approve and refund" : "Reject",
     submit: async (form) => {
-      const reason = String(form.get("reason") || "").trim();
-      if (reason.length < 3)
-        throw new Error("Give a reason (at least 3 characters).");
+      const reason = validateReason(form.get("reason"));
       try {
         await post(`/admin/refunds/${r.id}/${approve ? "approve" : "reject"}`, {
           reason,
@@ -90,8 +121,69 @@ function decide(actions: Actions, r: Refund, approve: boolean) {
   });
 }
 
+function retryRefundDialog(actions: Actions, r: Refund) {
+  actions.dialog({
+    title: `Retry ${rupees(r.amount, r.currency)} refund`,
+    body: (
+      <p className="muted">
+        Start a fresh retry cycle for {r.refund_reference} ({r.order_number})
+        using the same provider reference so the gateway de-duplicates it.
+      </p>
+    ),
+    fields: [
+      {
+        name: "reason",
+        label: "Retry reason (3–500 characters)",
+        required: true,
+        value: "Ops retry after verifying provider status",
+        placeholder: "Max 500 characters",
+      },
+    ],
+    submitLabel: "Retry refund",
+    submit: async (form) => {
+      const reason = validateReason(form.get("reason"));
+      await post(`/payments/refunds/${r.id}/retry`, { reason });
+      actions.refresh();
+      actions.notify(`Refund ${r.refund_reference} queued for retry.`);
+    },
+  });
+}
+
+function closeRefundDialog(actions: Actions, r: Refund) {
+  actions.dialog({
+    title: `Close ${rupees(r.amount, r.currency)} refund`,
+    body: (
+      <p className="muted">
+        Confirm with the payment provider that no money moved for{" "}
+        <strong>{r.refund_reference}</strong> ({r.order_number}). Closing stops
+        retries and frees {rupees(r.amount, r.currency)} back to the payment’s
+        refundable balance.
+      </p>
+    ),
+    fields: [
+      {
+        name: "reason",
+        label: "Closure reason (3–500 characters)",
+        required: true,
+        placeholder: "Provider ticket / confirmation note (max 500 chars)",
+      },
+    ],
+    submitLabel: "Close refund",
+    submit: async (form) => {
+      const reason = validateReason(form.get("reason"));
+      await post(`/payments/refunds/${r.id}/close`, { reason });
+      actions.refresh();
+      actions.notify(
+        `Refund ${r.refund_reference} closed and refundable balance freed.`,
+      );
+    },
+  });
+}
+
 /** Refunds across orders; ones above the requester's limit wait here for someone else to approve. */
 export function RefundQueue({ actions }: { actions: Actions }) {
+  const { activeMarket } = useWorkspace();
+  const tz = activeMarket?.timezone || "Asia/Kolkata";
   const [status, setStatus] = useState("PENDING_APPROVAL");
   const [q, setQ] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
@@ -112,7 +204,7 @@ export function RefundQueue({ actions }: { actions: Actions }) {
   return (
     <DashCard
       title="Refunds"
-      sub="Ops agents can refund up to ₹1,000; larger refunds need finance or a super admin. Refunds only run on the mock gateway for now."
+      sub="Ops agents can refund up to ₹1,000; larger refunds need finance or a super admin."
     >
       <div
         className="dash-segmented refund-statuses"
@@ -142,7 +234,7 @@ export function RefundQueue({ actions }: { actions: Actions }) {
       <div className="orders-filters">
         <input
           aria-label="Search refunds"
-          placeholder="Search order number or refund reference"
+          placeholder="Search order number, refund reference or phone"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -160,7 +252,7 @@ export function RefundQueue({ actions }: { actions: Actions }) {
             <table className="dash-table orders-table">
               <thead>
                 <tr>
-                  <th>Order</th>
+                  <th>Order & ref</th>
                   <th>Amount</th>
                   <th>Reason</th>
                   <th>Requested</th>
@@ -173,11 +265,38 @@ export function RefundQueue({ actions }: { actions: Actions }) {
                   <tr key={r.id}>
                     <td className="orders-number">
                       {r.order_number}
+                      {r.kind === "DUPLICATE_CAPTURE" && (
+                        <span className="order-pill wait orders-flag">
+                          Duplicate capture
+                        </span>
+                      )}
+                      <small className="font-mono text-[10px]">
+                        {r.refund_reference}
+                      </small>
                       <small>
-                        {r.customer.name || r.customer.phone_masked}
+                        {r.customer.name || "Customer"} ·{" "}
+                        {r.customer.phone_full ? (
+                          <a
+                            href={`tel:${r.customer.phone_full}`}
+                            className="underline decoration-dotted"
+                          >
+                            {r.customer.phone_full}
+                          </a>
+                        ) : (
+                          r.customer.phone_masked
+                        )}
                       </small>
                     </td>
-                    <td className="orders-num">{rupees(r.amount)}</td>
+                    <td className="orders-num">
+                      {rupees(r.amount, r.currency || activeMarket?.currency)}
+                      {r.destination && (
+                        <small>
+                          {r.destination === "WALLET"
+                            ? "To wallet"
+                            : "To source"}
+                        </small>
+                      )}
+                    </td>
                     <td className="drivers-hint">
                       {r.reason}
                       {r.rejection_reason && (
@@ -186,7 +305,7 @@ export function RefundQueue({ actions }: { actions: Actions }) {
                       {r.failure_reason && <small>{r.failure_reason}</small>}
                     </td>
                     <td className="orders-date">
-                      {dateTime(r.requested_at)}
+                      {dateTime(r.requested_at, tz)}
                       <small>by {who(r.requested_by)}</small>
                     </td>
                     <td>
@@ -218,6 +337,24 @@ export function RefundQueue({ actions }: { actions: Actions }) {
                             Reject
                           </button>
                         </>
+                      )}
+                      {RETRYABLE_STATUSES.has(r.status) && (
+                        <button
+                          type="button"
+                          className="dash-button"
+                          onClick={() => retryRefundDialog(actions, r)}
+                        >
+                          Retry
+                        </button>
+                      )}
+                      {CLOSABLE_STATUSES.has(r.status) && (
+                        <button
+                          type="button"
+                          className="dash-button drivers-danger"
+                          onClick={() => closeRefundDialog(actions, r)}
+                        >
+                          Close
+                        </button>
                       )}
                     </td>
                   </tr>

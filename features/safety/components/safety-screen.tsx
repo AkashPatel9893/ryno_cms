@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { dateTime, label, rupees, useApi, type Page } from "@/lib/cms/client";
-import { LoadState } from "@/components/cms/ui";
+import { LoadState, Pager } from "@/components/cms/ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
 import { IncidentPanel, type IncidentItem } from "./incident-panel";
 import { ClaimPanel, type ClaimItem } from "./claim-panel";
@@ -93,16 +93,18 @@ function Filters({
   types,
   type,
   onType,
+  statusCounts,
 }: {
   search: string;
   onSearch: (v: string) => void;
   placeholder: string;
-  views: { name: string }[];
+  views: { name: string; status: string }[];
   view: number;
   onView: (i: number) => void;
   types: string[];
   type: string;
   onType: (v: string) => void;
+  statusCounts?: Record<string, number>;
 }) {
   return (
     <div className="safety-list-head drivers-filters">
@@ -134,6 +136,9 @@ function Filters({
             onClick={() => onView(i)}
           >
             {v.name}
+            {statusCounts && v.status && statusCounts[v.status]
+              ? ` ${statusCounts[v.status]}`
+              : ""}
           </button>
         ))}
       </div>
@@ -143,61 +148,97 @@ function Filters({
 
 function IncidentQueue({ actions }: { actions: ScreenProps["actions"] }) {
   const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
   const [view, setView] = useState(0);
   const [type, setType] = useState("");
+  const [cursors, setCursors] = useState<string[]>([""]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const cursor = cursors.at(-1) || "";
   const state = useApi<[Inbox<IncidentItem>]>([
-    `/admin/incidents?${params({ status: incidentViews[view].status, type, q: search.trim(), limit: "50" })}`,
+    `/admin/incidents?${params({
+      status: incidentViews[view].status,
+      type,
+      q,
+      cursor,
+      limit: "25",
+    })}`,
   ]);
-  const items = state.data?.[0].items ?? [];
+  const page = state.data?.[0] ?? null;
+  const items = page?.items ?? [];
   const current = items.find((t) => t.id === selectedId) ?? items[0] ?? null;
+  const reset = () => setCursors([""]);
 
   return (
     <div className="safety-body">
       <div className="safety-list">
         <Filters
           search={search}
-          onSearch={setSearch}
+          onSearch={(v) => {
+            setSearch(v);
+            reset();
+          }}
           placeholder="Incident or order number, or phone digits"
           views={incidentViews}
           view={view}
-          onView={setView}
+          onView={(i) => {
+            setView(i);
+            reset();
+          }}
           types={INCIDENT_TYPES}
           type={type}
-          onType={setType}
+          onType={(v) => {
+            setType(v);
+            reset();
+          }}
+          statusCounts={page?.status_counts}
         />
-        {!state.data ? (
+        {!page ? (
           <LoadState error={state.error} retry={actions.refresh} />
         ) : items.length === 0 ? (
           <p className="dash-empty orders-empty">No incidents match.</p>
         ) : (
-          <ul className="safety-items">
-            {items.map((t) => (
-              <li key={t.id}>
-                <button
-                  type="button"
-                  aria-pressed={current?.id === t.id}
-                  className={
-                    "safety-item" +
-                    (current?.id === t.id ? " active" : "") +
-                    (t.type === "SOS" && t.status === "OPEN" ? " urgent" : "")
-                  }
-                  onClick={() => setSelectedId(t.id)}
-                >
-                  <span className="safety-item-top">
-                    <strong>
-                      {label(t.type)} · {label(t.raiser_type)}
-                    </strong>
-                    <StatusPill open={t.status === "OPEN"} />
-                  </span>
-                  <small>
-                    {t.incident_number} · order {t.order_number} ·{" "}
-                    {dateTime(t.created_at)}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="safety-items">
+              {items.map((t) => (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    aria-pressed={current?.id === t.id}
+                    className={
+                      "safety-item" +
+                      (current?.id === t.id ? " active" : "") +
+                      (t.type === "SOS" && t.status === "OPEN" ? " urgent" : "")
+                    }
+                    onClick={() => setSelectedId(t.id)}
+                  >
+                    <span className="safety-item-top">
+                      <strong>
+                        {label(t.type)} · {label(t.raiser_type)}
+                      </strong>
+                      <StatusPill open={t.status === "OPEN"} />
+                    </span>
+                    <small>
+                      {t.incident_number} · order {t.order_number} ·{" "}
+                      {dateTime(t.created_at)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Pager
+              count={page.total_count}
+              cursor={cursor}
+              next={page.next_cursor}
+              onNext={(next) => setCursors([...cursors, next])}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+            />
+          </>
         )}
       </div>
       {current ? (
@@ -211,60 +252,96 @@ function IncidentQueue({ actions }: { actions: ScreenProps["actions"] }) {
 
 function ClaimQueue({ actions }: { actions: ScreenProps["actions"] }) {
   const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
   const [view, setView] = useState(0);
   const [type, setType] = useState("");
+  const [cursors, setCursors] = useState<string[]>([""]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const cursor = cursors.at(-1) || "";
   const state = useApi<[Inbox<ClaimItem>]>([
-    `/admin/claims?${params({ status: claimViews[view].status, claim_type: type, q: search.trim(), limit: "50" })}`,
+    `/admin/claims?${params({
+      status: claimViews[view].status,
+      claim_type: type,
+      q,
+      cursor,
+      limit: "25",
+    })}`,
   ]);
-  const items = state.data?.[0].items ?? [];
+  const page = state.data?.[0] ?? null;
+  const items = page?.items ?? [];
   const current = items.find((c) => c.id === selectedId) ?? items[0] ?? null;
+  const reset = () => setCursors([""]);
 
   return (
     <div className="safety-body">
       <div className="safety-list">
         <Filters
           search={search}
-          onSearch={setSearch}
+          onSearch={(v) => {
+            setSearch(v);
+            reset();
+          }}
           placeholder="Claim or order number, or phone digits"
           views={claimViews}
           view={view}
-          onView={setView}
+          onView={(i) => {
+            setView(i);
+            reset();
+          }}
           types={CLAIM_TYPES}
           type={type}
-          onType={setType}
+          onType={(v) => {
+            setType(v);
+            reset();
+          }}
+          statusCounts={page?.status_counts}
         />
-        {!state.data ? (
+        {!page ? (
           <LoadState error={state.error} retry={actions.refresh} />
         ) : items.length === 0 ? (
           <p className="dash-empty orders-empty">No claims match.</p>
         ) : (
-          <ul className="safety-items">
-            {items.map((c) => (
-              <li key={c.id}>
-                <button
-                  type="button"
-                  aria-pressed={current?.id === c.id}
-                  className={
-                    "safety-item" + (current?.id === c.id ? " active" : "")
-                  }
-                  onClick={() => setSelectedId(c.id)}
-                >
-                  <span className="safety-item-top">
-                    <strong>
-                      {label(c.claim_type)}
-                      {c.claimed_amount && ` · ${rupees(c.claimed_amount)}`}
-                    </strong>
-                    <ClaimPill status={c.status} />
-                  </span>
-                  <small>
-                    {c.claim_number} · order {c.order_number} ·{" "}
-                    {dateTime(c.created_at)}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="safety-items">
+              {items.map((c) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    aria-pressed={current?.id === c.id}
+                    className={
+                      "safety-item" + (current?.id === c.id ? " active" : "")
+                    }
+                    onClick={() => setSelectedId(c.id)}
+                  >
+                    <span className="safety-item-top">
+                      <strong>
+                        {label(c.claim_type)}
+                        {c.claimed_amount && ` · ${rupees(c.claimed_amount)}`}
+                      </strong>
+                      <ClaimPill status={c.status} />
+                    </span>
+                    <small>
+                      {c.claim_number} · order {c.order_number} ·{" "}
+                      {dateTime(c.created_at)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Pager
+              count={page.total_count}
+              cursor={cursor}
+              next={page.next_cursor}
+              onNext={(next) => setCursors([...cursors, next])}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+            />
+          </>
         )}
       </div>
       {current ? (

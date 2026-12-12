@@ -16,11 +16,13 @@ type Row = {
   is_active: boolean;
   updated_at: string;
 };
-type Language = { code: string; label: string };
+type Language = { code: string; label: string; native_label?: string };
 type Preview = {
   booking_notes: string[];
   restricted_items: string[];
   values: Record<string, string | number | null>;
+  pricing_plan_id?: string;
+  pricing_plan_version?: number;
 };
 
 const KINDS: Record<
@@ -33,28 +35,43 @@ const KINDS: Record<
     max: 500,
     sub: "Shown on the booking review. You can use {free_loading_minutes}, {waiting_per_minute} and {max_payload_kg}; they are filled from the live fare card. A note whose value is missing (for example no waiting charge) is left out.",
     vehicleSub:
-      "A note here replaces the all-vehicles note at the same position, for this vehicle only.",
+      "A note here replaces the all-vehicles note with the same sort order, for this vehicle only.",
   },
   "restricted-items": {
     title: "Restricted items",
     noun: "item",
-    max: 200,
-    sub: "Goods we don't carry. Plain text only.",
+    max: 500,
+    sub: "Goods we don't carry. Plain text only (up to 500 characters).",
     vehicleSub:
       "Customers see the all-vehicles items first, then these extra items for this vehicle.",
   },
 };
+
+const COMING_SOON_LANGUAGES = ["Kannada", "Tamil", "Telugu"];
 
 const reasonField = {
   name: "reason",
   label: "Reason (at least 3 characters, kept in the audit log)",
   required: true,
 };
+
 function readReason(form: FormData) {
   const reason = String(form.get("reason") || "").trim();
   if (reason.length < 3)
     throw new Error("Enter a reason of at least 3 characters.");
   return reason;
+}
+
+function readSortOrder(form: FormData, required: boolean): number | undefined {
+  const raw = String(form.get("sort_order") || "").trim();
+  if (!raw) {
+    if (required) throw new Error("Enter a sort order (0 to 100000).");
+    return undefined;
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 100_000)
+    throw new Error("Sort order must be a whole number from 0 to 100000.");
+  return n;
 }
 
 /**
@@ -100,12 +117,21 @@ export function BookingLists({
               {(languages.data?.[0] ?? [{ code: "en", label: "English" }]).map(
                 (l) => (
                   <option key={l.code} value={l.code}>
-                    {l.label}
+                    {l.native_label && l.native_label !== l.label
+                      ? `${l.label} (${l.native_label})`
+                      : l.label}
                   </option>
                 ),
               )}
             </select>
           </label>
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--muted)]"
+            title="Backend SUPPORTED_LANGUAGES currently accepts English (en) and Hindi (hi) only."
+          >
+            <span>{COMING_SOON_LANGUAGES.join(" / ")}</span>
+            <span className="order-pill wait">Coming soon</span>
+          </span>
           <div
             className="dash-segmented"
             role="group"
@@ -147,7 +173,10 @@ function ListCard({
 }) {
   const meta = KINDS[kind];
   const state = useApi<[Row[]]>([
-    `/admin/${kind}?${new URLSearchParams({ language: scope.language })}`,
+    `/admin/${kind}?${new URLSearchParams({
+      language: scope.language,
+      vehicle_type_id: scope.vehicleId ?? "all",
+    })}`,
   ]);
   const rows = (state.data?.[0] ?? [])
     .filter(
@@ -178,37 +207,84 @@ function ListCard({
   const add = () =>
     actions.dialog({
       title: `Add ${meta.noun} · ${scope.label}`,
-      fields: [textField(), reasonField],
+      fields: [
+        textField(),
+        {
+          name: "sort_order",
+          label:
+            kind === "booking-notes" && scope.vehicleId
+              ? "Sort order (optional; match an all-vehicles note's order to override it)"
+              : "Sort order (optional, blank = after last)",
+          type: "number",
+          min: "0",
+          max: "100000",
+          step: "1",
+          placeholder: "Auto",
+        },
+        {
+          name: "is_active",
+          label: "Visibility",
+          value: "true",
+          options: [
+            { value: "true", label: "Shown immediately" },
+            { value: "false", label: "Hidden (save as draft)" },
+          ],
+        },
+        reasonField,
+      ],
       submitLabel: "Add",
       submit: async (form) => {
+        const sortOrder = readSortOrder(form, false);
+        const body: Record<string, unknown> = {
+          vehicle_type_id: scope.vehicleId,
+          language: scope.language,
+          text: readText(form),
+          is_active: form.get("is_active") !== "false",
+          reason: readReason(form),
+        };
+        if (sortOrder !== undefined) body.sort_order = sortOrder;
         await api(`/admin/${kind}`, {
           method: "POST",
-          body: JSON.stringify({
-            vehicle_type_id: scope.vehicleId,
-            language: scope.language,
-            text: readText(form),
-            reason: readReason(form),
-          }),
+          body: JSON.stringify(body),
         });
         done(`${meta.title}: ${meta.noun} added.`);
       },
     });
+
   const edit = (row: Row) =>
     actions.dialog({
       title: `Edit ${meta.noun}`,
-      fields: [textField(row.text), reasonField],
+      fields: [
+        textField(row.text),
+        {
+          name: "sort_order",
+          label:
+            kind === "booking-notes" && scope.vehicleId
+              ? "Sort order (match an all-vehicles note's order to override it)"
+              : "Sort order (0–100000)",
+          type: "number",
+          min: "0",
+          max: "100000",
+          step: "1",
+          required: true,
+          value: String(row.sort_order),
+        },
+        reasonField,
+      ],
       submitLabel: "Save",
       submit: async (form) => {
         await api(`/admin/${kind}/${row.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             text: readText(form),
+            sort_order: readSortOrder(form, true),
             reason: readReason(form),
           }),
         });
         done(`${meta.title}: ${meta.noun} saved.`);
       },
     });
+
   const toggle = (row: Row) =>
     actions.dialog({
       title: `${row.is_active ? "Hide" : "Show"} ${meta.noun}`,
@@ -228,6 +304,7 @@ function ListCard({
         );
       },
     });
+
   const remove = (row: Row) =>
     actions.dialog({
       title: `Delete ${meta.noun}`,
@@ -247,6 +324,7 @@ function ListCard({
         done(`${meta.title}: ${meta.noun} deleted.`);
       },
     });
+
   const move = (index: number, by: -1 | 1) => {
     const ids = rows.map((r) => r.id);
     [ids[index], ids[index + by]] = [ids[index + by], ids[index]];
@@ -293,8 +371,8 @@ function ListCard({
               <div>
                 <p>{row.text}</p>
                 <small>
-                  {row.is_active ? "Shown" : "Hidden"} · updated{" "}
-                  {dateTime(row.updated_at)}
+                  Order #{row.sort_order} · {row.is_active ? "Shown" : "Hidden"}{" "}
+                  · updated {dateTime(row.updated_at)}
                 </small>
               </div>
               <div className="drivers-row-actions">
@@ -367,6 +445,13 @@ function PreviewCard({
     <DashCard
       title={`Customer preview · ${vehicle.display_name} in ${market.name}`}
       sub="Exactly what a customer quoting this vehicle sees, filled from the market's live fare card. A zone fare card may show other numbers."
+      action={
+        preview?.pricing_plan_version != null ? (
+          <span className="order-pill good">
+            Fare card v{preview.pricing_plan_version}
+          </span>
+        ) : undefined
+      }
     >
       {!preview ? (
         <p className="dash-empty">{state.error ?? "Loading…"}</p>
@@ -397,6 +482,9 @@ function PreviewCard({
             )}
           </div>
           <p className="drivers-hint">
+            {preview.pricing_plan_version != null
+              ? `Live fare card v${preview.pricing_plan_version} · `
+              : ""}
             Values:{" "}
             {Object.entries(preview.values)
               .map(([k, v]) => `{${k}} = ${v ?? "none (note left out)"}`)

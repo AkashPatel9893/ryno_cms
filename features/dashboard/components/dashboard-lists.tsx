@@ -1,12 +1,15 @@
 "use client";
+
+import { useMemo } from "react";
 import Link from "next/link";
 import {
   dateTime,
   label,
   number,
-  query,
+  scopeQuery,
   useApi,
   useEach,
+  useWorkspace,
   type Order,
   type Page,
   type Period,
@@ -16,13 +19,12 @@ import { DashCard } from "@/components/cms/ops-ui";
 import { driversByZone, inside } from "@/features/live-map/geo";
 import { type LiveDriver } from "@/features/live-map/components/live-map-card";
 
-type Market = { id: string; name: string };
 type Zone = {
   id: string;
   name: string;
   zone_type: string;
   is_active: boolean;
-  boundary: [number, number][];
+  boundary: [number | string, number | string][];
 };
 type ZoneSla = {
   zone_id: string | null;
@@ -33,7 +35,11 @@ type ZoneSla = {
 type OrderDetail = {
   order: {
     id: string;
-    stops: { latitude: number; longitude: number; sequence_number: number }[];
+    stops: {
+      latitude: number | string;
+      longitude: number | string;
+      sequence_number: number;
+    }[];
   };
 };
 type Expiring = {
@@ -63,25 +69,36 @@ function seconds(s: number | null) {
   return s < 90 ? `${Math.round(s)}s` : `${Math.round(s / 60)}m`;
 }
 
+function recentLivePeriod(timeZone: string): Period {
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone });
+  const now = Date.now();
+  return {
+    from: fmt.format(new Date(now - 7 * 86_400_000)),
+    to: fmt.format(new Date(now)),
+  };
+}
+
 /**
- * Drivers online right now in the first market. The Dashboard KPI and "Zones right now" share
- * this one call (same query key), so it is fetched once.
+ * Drivers online right now in the active workspace market (gated on `dispatch.manage`).
+ * Uses `useWorkspace().activeMarket` instead of `/admin/markets` so non-pricing admins never 403.
  */
 export function useLiveDrivers() {
-  const markets = useApi<[Market[]]>(["/admin/markets"]);
-  const market = markets.data?.[0][0] ?? null;
+  const { activeMarket, loaded, can } = useWorkspace();
+  const allowed = loaded && can("dispatch.manage");
   const live = useApi<
     [{ items: LiveDriver[]; count: number; truncated: boolean }]
   >(
-    market ? [`/admin/live/drivers?market_id=${market.id}`] : [],
-    Boolean(market),
+    activeMarket ? [`/admin/live/drivers?market_id=${activeMarket.id}`] : [],
+    Boolean(activeMarket) && allowed,
     30_000,
   );
   return {
-    market,
-    noMarket: Boolean(markets.data) && !market,
+    market: activeMarket,
+    noMarket: loaded && !activeMarket,
+    allowed,
+    loaded,
     data: live.data?.[0] ?? null,
-    error: live.error ?? markets.error,
+    error: allowed ? live.error : null,
   };
 }
 
@@ -93,28 +110,45 @@ export function ZonesNow({
   period: Period;
   retry: () => void;
 }) {
+  const { loaded, can } = useWorkspace();
+  const canAnalytics = loaded && can("analytics.read");
+  const canDispatch = loaded && can("dispatch.manage");
+  const canOrders = loaded && can("orders.manage");
+  const canZones = loaded && can("workspace.read");
+
   const live = useLiveDrivers();
   const market = live.market;
-  const id = market?.id;
-  const state = useApi<[Zone[], { by_zone: ZoneSla[] }]>(
-    id
-      ? [
-          `/admin/markets/${id}/zones`,
-          `/admin/analytics/dispatch-sla?${query(period, { market_id: id })}`,
-        ]
-      : [],
-    Boolean(id),
+  const id = market?.id ?? null;
+  const tz = market?.timezone || "Asia/Kolkata";
+  const livePeriod = useMemo(() => recentLivePeriod(tz), [tz]);
+
+  const zonesState = useApi<[Zone[]]>(
+    id ? [`/admin/markets/${id}/zones`] : [],
+    Boolean(id) && canZones && (canAnalytics || canDispatch),
+  );
+  const slaState = useApi<[{ by_zone: ZoneSla[] }]>(
+    id ? [`/admin/analytics/dispatch-sla?${scopeQuery(period, id)}`] : [],
+    Boolean(id) && canAnalytics,
   );
   const waiting = useApi<[Page<Order>]>(
-    [
-      `/admin/order-register?${query(period, { status_group: "UNASSIGNED", limit: String(MAX_WAITING) })}`,
-    ],
-    true,
+    id
+      ? [
+          `/admin/order-register?${scopeQuery(livePeriod, id, {
+            status_group: "UNASSIGNED",
+            limit: String(MAX_WAITING),
+          })}`,
+        ]
+      : [],
+    Boolean(id) && canOrders && (canAnalytics || canDispatch),
     30_000,
   );
   const details = useEach<OrderDetail>(
-    (waiting.data?.[0].items ?? []).map((o) => `/admin/orders/${o.id}`),
+    canOrders
+      ? (waiting.data?.[0].items ?? []).map((o) => `/admin/orders/${o.id}`)
+      : [],
   );
+
+  if (loaded && !canAnalytics && !canDispatch) return null;
 
   if (live.noMarket)
     return (
@@ -122,18 +156,30 @@ export function ZonesNow({
         <p className="dash-empty">No market set up yet.</p>
       </DashCard>
     );
-  if (!state.data || !live.data)
+
+  if (
+    !zonesState.data ||
+    (canDispatch && !live.data && !live.error) ||
+    (canAnalytics && !slaState.data && !slaState.error)
+  )
     return (
       <DashCard title="Zones right now">
-        <LoadState error={state.error ?? live.error} retry={retry} inline />
+        <LoadState
+          error={zonesState.error ?? slaState.error ?? live.error}
+          retry={retry}
+          inline
+        />
       </DashCard>
     );
-  const [allZones, sla] = state.data;
+
+  const allZones = zonesState.data[0];
   const zones = allZones.filter(
     (z) => z.is_active && z.zone_type !== "RESTRICTED",
   );
-  const drivers = driversByZone(zones, live.data.items);
-  const slaByZone = new Map(sla.by_zone.map((z) => [z.zone_id, z]));
+  const drivers = live.data ? driversByZone(zones, live.data.items) : null;
+  const slaByZone = new Map(
+    (slaState.data?.[0].by_zone ?? []).map((z) => [z.zone_id, z]),
+  );
   const pickups = (details ?? []).flatMap((d) => {
     const first = [...d.order.stops].sort(
       (a, b) => a.sequence_number - b.sequence_number,
@@ -151,9 +197,11 @@ export function ZonesNow({
       title="Zones right now"
       sub={`${market?.name ?? ""} · drivers and waiting orders now; median assign time and acceptance for the period`}
       action={
-        <Link href="/live-map" className="dash-button">
-          Live map
-        </Link>
+        canDispatch || canOrders ? (
+          <Link href="/live-map" className="dash-button">
+            Live map
+          </Link>
+        ) : undefined
       }
     >
       {zones.length === 0 ? (
@@ -173,29 +221,33 @@ export function ZonesNow({
             <tbody>
               {zones.map((z) => {
                 const s = slaByZone.get(z.id);
-                const free = drivers.get(z.id)?.free ?? 0;
-                const wait = !waiting.data
+                const free = drivers ? (drivers.get(z.id)?.free ?? 0) : null;
+                const wait = !canOrders
                   ? null
-                  : waiting.data[0].items.length === 0
-                    ? 0
-                    : details
-                      ? waitingIn(z)
-                      : null;
+                  : !waiting.data
+                    ? undefined
+                    : waiting.data[0].items.length === 0
+                      ? 0
+                      : details
+                        ? waitingIn(z)
+                        : undefined;
                 return (
                   <tr key={z.id}>
                     <td>
                       <strong>{z.name}</strong>
                     </td>
                     <td className="orders-num" data-label="Free drivers">
-                      {number(free)}
+                      {free == null ? "—" : number(free)}
                     </td>
                     <td className="orders-num" data-label="Waiting orders">
-                      {wait == null ? (
+                      {wait === null ? (
+                        "—"
+                      ) : wait === undefined ? (
                         "…"
                       ) : (
                         <span
                           className={
-                            wait > free
+                            free != null && wait > free
                               ? "dash-warn"
                               : wait > 0
                                 ? ""
@@ -207,12 +259,16 @@ export function ZonesNow({
                       )}
                     </td>
                     <td className="orders-num" data-label="Median assign time">
-                      {seconds(s?.median_seconds_to_assign ?? null)}
+                      {canAnalytics
+                        ? seconds(s?.median_seconds_to_assign ?? null)
+                        : "—"}
                     </td>
                     <td className="orders-num" data-label="Acceptance">
-                      {s?.offer_acceptance_rate != null
-                        ? `${Math.round(Number(s.offer_acceptance_rate) * 100)}%`
-                        : NA}
+                      {!canAnalytics
+                        ? "—"
+                        : s?.offer_acceptance_rate != null
+                          ? `${Math.round(Number(s.offer_acceptance_rate) * 100)}%`
+                          : NA}
                     </td>
                   </tr>
                 );
@@ -221,20 +277,20 @@ export function ZonesNow({
           </table>
         </div>
       )}
-      {(total > MAX_WAITING || missing > 0 || live.data.truncated) && (
+      {(total > MAX_WAITING || missing > 0 || live.data?.truncated) && (
         <p className="drivers-hint">
           {[
             total > MAX_WAITING &&
               `Waiting orders counts the ${MAX_WAITING} oldest of ${number(total)}.`,
             missing > 0 &&
               `${number(missing)} waiting ${missing === 1 ? "order has" : "orders have"} no pickup location, so ${missing === 1 ? "it is" : "they are"} not counted.`,
-            live.data.truncated && "Only the first drivers are counted.",
+            live.data?.truncated && "Only the first drivers are counted.",
           ]
             .filter(Boolean)
             .join(" ")}
         </p>
       )}
-      {zones.some((z) => !slaByZone.get(z.id)?.orders) && (
+      {canAnalytics && zones.some((z) => !slaByZone.get(z.id)?.orders) && (
         <p className="drivers-hint">
           N/A means no orders in that zone in this period yet.
         </p>
@@ -245,13 +301,20 @@ export function ZonesNow({
 
 const DOC_NAMES: Record<string, string> = {
   PUC: "PUC",
+  RC: "RC",
   DRIVING_LICENCE: "Driving licence",
+  INSURANCE: "Insurance",
+  FITNESS: "Fitness",
 };
 
 export function ExpiringSoon({ retry }: { retry: () => void }) {
-  const state = useApi<[Page<Expiring>]>([
-    "/admin/documents/expiring?days=15&limit=5",
-  ]);
+  const { loaded, can } = useWorkspace();
+  const allowed = loaded && can("kyc.review");
+  const state = useApi<[Page<Expiring>]>(
+    ["/admin/documents/expiring?days=15&limit=5"],
+    allowed,
+  );
+  if (loaded && !allowed) return null;
   const page = state.data?.[0];
   return (
     <DashCard
@@ -301,9 +364,14 @@ export function ExpiringSoon({ retry }: { retry: () => void }) {
 }
 
 export function NewEnquiries({ retry }: { retry: () => void }) {
-  const state = useApi<[Page<Enquiry>]>([
-    "/admin/web-enquiries?status=NEW&limit=5",
-  ]);
+  const { loaded, can, activeMarket } = useWorkspace();
+  const allowed = loaded && can("support.manage");
+  const tz = activeMarket?.timezone || "Asia/Kolkata";
+  const state = useApi<[Page<Enquiry>]>(
+    ["/admin/web-enquiries?status=NEW&limit=5"],
+    allowed,
+  );
+  if (loaded && !allowed) return null;
   const page = state.data?.[0];
   return (
     <DashCard
@@ -329,7 +397,7 @@ export function NewEnquiries({ retry }: { retry: () => void }) {
                 <strong>{e.contact_name}</strong>
                 <small>{label(e.reason_code)}</small>
               </span>
-              <small>{dateTime(e.received_at)}</small>
+              <small>{dateTime(e.received_at, tz)}</small>
             </li>
           ))}
         </ul>

@@ -8,13 +8,17 @@ import { Activity, RefreshCw } from "lucide-react";
 import { Popover } from "radix-ui";
 
 type HealthStatus = "healthy" | "degraded" | "unavailable";
+type HealthResult = {
+  status: HealthStatus;
+  checks?: Record<string, string>;
+};
 
-async function getHealth(): Promise<HealthStatus> {
+async function getHealth(): Promise<HealthResult> {
   const response = await fetch("/api/health", {
     cache: "no-store",
     signal: AbortSignal.timeout(7000),
   });
-  if (!response.ok) return "unavailable";
+  if (!response.ok) return { status: "unavailable" };
   const data: unknown = await response.json();
   if (
     typeof data === "object" &&
@@ -23,9 +27,20 @@ async function getHealth(): Promise<HealthStatus> {
     (data.status === "healthy" ||
       data.status === "degraded" ||
       data.status === "unavailable")
-  )
-    return data.status;
-  return "unavailable";
+  ) {
+    const rawChecks =
+      "checks" in data &&
+      typeof data.checks === "object" &&
+      data.checks !== null
+        ? Object.fromEntries(
+            Object.entries(data.checks as Record<string, unknown>).map(
+              ([k, v]) => [k, String(v)],
+            ),
+          )
+        : undefined;
+    return { status: data.status, checks: rawChecks };
+  }
+  return { status: "unavailable" };
 }
 
 export function BackendHealth() {
@@ -36,7 +51,8 @@ export function BackendHealth() {
     refetchOnWindowFocus: true,
     retry: false,
   });
-  const status = health.isError ? "unavailable" : health.data;
+  const status = health.isError ? "unavailable" : health.data?.status;
+  const checks = health.data?.checks;
   const label = !status
     ? "Checking"
     : status === "healthy"
@@ -98,6 +114,28 @@ export function BackendHealth() {
                     ? "The backend health check could not be reached."
                     : "Checking backend readiness…"}
             </p>
+            {checks && Object.keys(checks).length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {Object.entries(checks).map(([key, val]) => {
+                  const ok = val.toLowerCase() === "ok";
+                  return (
+                    <span
+                      key={key}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        ok
+                          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                          : "bg-red-500/12 text-red-700 dark:text-red-300"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-600" : "bg-red-600"}`}
+                      />
+                      {key}: {val}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => void health.refetch()}

@@ -1,16 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
-import { Bell, BellOff, RefreshCw } from "lucide-react";
+import { ArrowRight, Bell, BellOff, RefreshCw } from "lucide-react";
 import { Popover } from "radix-ui";
 import { dateTime } from "@/lib/cms/format";
 import { post } from "@/lib/cms/api";
-import type { Page, Row } from "@/lib/cms/types";
+import type { OpsAlertList } from "@/lib/cms/types";
 
 type AlertsPopoverProps = {
-  alerts: Page<Row> | null;
+  alerts: OpsAlertList | null;
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
@@ -29,6 +30,9 @@ export function AlertsPopover({
 
   const activeAlerts =
     alerts?.items.filter((alert) => alert.status !== "RESOLVED") ?? [];
+  const criticalCount = activeAlerts.filter(
+    (a) => a.severity === "CRITICAL",
+  ).length;
 
   async function handleAcknowledge(alertId: string) {
     setActionBusy(true);
@@ -44,11 +48,18 @@ export function AlertsPopover({
   }
 
   async function handleResolve(alertId: string) {
-    if (!resolveNote.trim() || actionBusy) return;
+    const trimmed = resolveNote.trim();
+    if (trimmed.length < 3 || actionBusy) {
+      if (trimmed.length < 3) {
+        setActionError("Resolution note must be at least 3 characters.");
+      }
+      return;
+    }
     setActionBusy(true);
+    setActionError("");
     try {
       await post(`/admin/alerts/${alertId}/resolve`, {
-        note: resolveNote.trim(),
+        note: trimmed,
       });
       setResolvingId(null);
       setResolveNote("");
@@ -65,10 +76,19 @@ export function AlertsPopover({
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="notification rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-600"
-          aria-label="Operational alerts"
+          className="notification relative rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-600"
+          aria-label={`Operational alerts (${activeAlerts.length} open)`}
         >
           <Bell size={20} aria-hidden="true" />
+          {activeAlerts.length > 0 && (
+            <span
+              className={`absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
+                criticalCount > 0 ? "bg-red-600" : "bg-orange-600"
+              }`}
+            >
+              {activeAlerts.length > 99 ? "99+" : activeAlerts.length}
+            </span>
+          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -78,7 +98,7 @@ export function AlertsPopover({
           sideOffset={12}
           collisionPadding={12}
           aria-label="Operational alerts"
-          className="z-[100] w-[360px] max-w-[calc(100vw-24px)] overflow-hidden overscroll-contain rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_16px_44px_#17181224,0_2px_8px_#1718120a] outline-none"
+          className="z-[100] w-[380px] max-w-[calc(100vw-24px)] overflow-hidden overscroll-contain rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_16px_44px_#17181224,0_2px_8px_#1718120a] outline-none"
         >
           <motion.div
             initial={{ opacity: 0, y: -4 }}
@@ -90,7 +110,7 @@ export function AlertsPopover({
                   Operational alerts
                 </h2>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  Recent alerts requiring attention
+                  Open alerts requiring attention
                 </p>
               </div>
               <button
@@ -130,92 +150,117 @@ export function AlertsPopover({
                   <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--muted)]">
                     <BellOff size={18} aria-hidden="true" />
                   </span>
-                  <p className="text-sm font-semibold">No active alerts</p>
+                  <p className="text-sm font-semibold">No open alerts</p>
                   <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                    You’re all caught up on recent operational alerts.
+                    You’re all caught up on operational alerts.
                   </p>
                 </div>
               ) : (
                 <ul className="m-0 list-none p-0">
-                  {activeAlerts.map((alert) => (
-                    <li
-                      key={alert.id}
-                      className="border-b border-[var(--line)] px-5 py-4 last:border-0"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm leading-5 font-semibold">
-                          {String(alert.title || "Operational alert")}
-                        </p>
-                        <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300">
-                          {String(alert.status || "Open").replaceAll("_", " ")}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-[var(--muted)]">
-                        {dateTime(alert.created_at)}
-                      </p>
-
-                      <div className="mt-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          {alert.status === "OPEN" && (
-                            <button
-                              type="button"
-                              disabled={actionBusy}
-                              onClick={() =>
-                                handleAcknowledge(String(alert.id))
-                              }
-                              className="text-xs px-2.5 py-1 rounded-md border border-[var(--line)] hover:bg-[var(--surface-hover)] font-medium text-[var(--ink)] cursor-pointer"
+                  {activeAlerts.map((alert) => {
+                    const isCritical = alert.severity === "CRITICAL";
+                    return (
+                      <li
+                        key={alert.id}
+                        className="border-b border-[var(--line)] px-5 py-4 last:border-0"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm leading-5 font-semibold">
+                            {alert.title || "Operational alert"}
+                          </p>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
+                                isCritical
+                                  ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
+                                  : "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300"
+                              }`}
                             >
-                              Acknowledge
-                            </button>
-                          )}
-                          {resolvingId !== alert.id ? (
-                            <button
-                              type="button"
-                              disabled={actionBusy}
-                              onClick={() => {
-                                setResolvingId(String(alert.id));
-                                setResolveNote("");
-                              }}
-                              className="text-xs px-2.5 py-1 rounded-md bg-orange-600 text-white hover:bg-orange-700 font-medium cursor-pointer"
-                            >
-                              Resolve
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      {resolvingId === alert.id && (
-                        <div className="mt-2.5 flex flex-col gap-1.5 bg-[var(--surface-subtle)] p-2 rounded-lg border border-[var(--line)]">
-                          <input
-                            type="text"
-                            placeholder="Resolution note (e.g. issue fixed)…"
-                            value={resolveNote}
-                            onChange={(e) => setResolveNote(e.target.value)}
-                            className="text-xs p-1.5 rounded border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] focus:outline-none focus:ring-1 focus:ring-orange-500"
-                          />
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setResolvingId(null)}
-                              className="text-xs px-2 py-0.5 text-[var(--muted)] cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!resolveNote.trim() || actionBusy}
-                              onClick={() => handleResolve(String(alert.id))}
-                              className="text-xs px-2 py-0.5 rounded bg-orange-600 text-white font-medium cursor-pointer disabled:opacity-50"
-                            >
-                              Confirm resolve
-                            </button>
+                              {alert.severity}
+                            </span>
                           </div>
                         </div>
-                      )}
-                    </li>
-                  ))}
+                        <p className="mt-1 text-xs text-[var(--muted)]">
+                          {dateTime(alert.last_seen_at || alert.created_at)}
+                          {alert.occurrence_count > 1
+                            ? ` · ×${alert.occurrence_count}`
+                            : ""}
+                        </p>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {alert.status === "OPEN" && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => handleAcknowledge(alert.id)}
+                                className="cursor-pointer rounded-md border border-[var(--line)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
+                              >
+                                Acknowledge
+                              </button>
+                            )}
+                            {resolvingId !== alert.id ? (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => {
+                                  setActionError("");
+                                  setResolvingId(alert.id);
+                                  setResolveNote("");
+                                }}
+                                className="cursor-pointer rounded-md bg-orange-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-orange-700"
+                              >
+                                Resolve
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {resolvingId === alert.id && (
+                          <div className="mt-2.5 flex flex-col gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-2">
+                            <input
+                              type="text"
+                              placeholder="Resolution note (min 3 characters)…"
+                              value={resolveNote}
+                              maxLength={2000}
+                              onChange={(e) => setResolveNote(e.target.value)}
+                              className="rounded border border-[var(--line)] bg-[var(--surface)] p-1.5 text-xs text-[var(--ink)] focus:ring-1 focus:ring-orange-500 focus:outline-none"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setResolvingId(null)}
+                                className="cursor-pointer px-2 py-0.5 text-xs text-[var(--muted)]"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  resolveNote.trim().length < 3 || actionBusy
+                                }
+                                onClick={() => handleResolve(alert.id)}
+                                className="cursor-pointer rounded bg-orange-600 px-2 py-0.5 text-xs font-medium text-white disabled:opacity-50"
+                              >
+                                Confirm resolve
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
+            </div>
+            <div className="border-t border-[var(--line)] px-5 py-3">
+              <Link
+                href="/alerts"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)] hover:underline"
+              >
+                Open Ops Alerts Center
+                <ArrowRight size={13} aria-hidden="true" />
+              </Link>
             </div>
           </motion.div>
         </Popover.Content>

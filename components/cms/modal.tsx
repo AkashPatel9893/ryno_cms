@@ -21,8 +21,12 @@ export function Modal({
     const opener = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
     dialog?.showModal();
-    // showModal focuses the × button first; the operator is here to fill in the form.
-    dialog?.querySelector<HTMLElement>("form input, form select")?.focus();
+    // showModal focuses the × button first; focus the first interactive form control when present.
+    dialog
+      ?.querySelector<HTMLElement>(
+        "form input:not([disabled]), form select:not([disabled]), form textarea:not([disabled])",
+      )
+      ?.focus();
     document.body.style.overflow = "hidden";
     return () => {
       dialog?.close();
@@ -30,6 +34,9 @@ export function Modal({
       opener?.focus();
     };
   }, []);
+
+  const hasForm = Boolean(value.fields || value.submit);
+
   return (
     <dialog
       ref={ref}
@@ -65,7 +72,7 @@ export function Modal({
         </button>
       </div>
       {value.body}
-      {value.fields && (
+      {hasForm && (
         <form
           className="stack"
           onSubmit={async (event) => {
@@ -87,14 +94,15 @@ export function Modal({
             }
           }}
         >
-          {value.fields.map((field) => (
+          {(value.fields ?? []).map((field) => (
             <label key={field.name}>
               {field.label}
               {field.options ? (
                 <select
                   name={field.name}
                   defaultValue={field.value}
-                  disabled={busy}
+                  required={field.required}
+                  disabled={busy || field.disabled}
                 >
                   {field.options.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -108,8 +116,9 @@ export function Modal({
                   name={field.name}
                   required={field.required}
                   defaultValue={field.value}
+                  placeholder={field.placeholder}
                   rows={6}
-                  disabled={busy}
+                  disabled={busy || field.disabled}
                 />
               ) : (
                 <Input
@@ -119,8 +128,12 @@ export function Modal({
                   defaultValue={field.value}
                   min={field.min}
                   max={field.max}
+                  step={
+                    field.step ?? (field.type === "number" ? "any" : undefined)
+                  }
+                  placeholder={field.placeholder}
                   accept={field.accept}
-                  disabled={busy}
+                  disabled={busy || field.disabled}
                 />
               )}
             </label>
@@ -138,12 +151,12 @@ export function Modal({
                 setNotice("");
                 try {
                   await value.secondary?.run(new FormData(form));
-                  setNotice("Code requested. Enter the code to sign in.");
+                  setNotice(value.secondary?.notice || "Action completed.");
                 } catch (error) {
                   setError(
                     error instanceof Error
                       ? error.message
-                      : "Could not request a code.",
+                      : "Could not complete the action.",
                   );
                 } finally {
                   setBusy(false);
@@ -159,9 +172,11 @@ export function Modal({
               {error}
             </p>
           )}
-          <button type="submit" className="button primary" disabled={busy}>
-            {busy ? "Saving…" : value.submitLabel || "Save"}
-          </button>
+          {value.submit && (
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? "Saving…" : value.submitLabel || "Save"}
+            </button>
+          )}
         </form>
       )}
     </dialog>

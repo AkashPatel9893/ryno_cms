@@ -1,15 +1,25 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
-import { BellRing } from "lucide-react";
-import { dateTime, label, post, useApi, type Actions } from "@/lib/cms/client";
+import { BellRing, ExternalLink } from "lucide-react";
+import {
+  dateTime,
+  label,
+  post,
+  useApi,
+  useWorkspace,
+  type Actions,
+} from "@/lib/cms/client";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
+import { formatIstDate } from "./kyc-evidence";
 
 type ExpiringDocument = {
   id: string;
   scope: "DRIVER" | "VEHICLE";
   document_type: string;
   driver: { id: string; name: string; driver_number: string } | null;
+  vehicle_id?: string | null;
   vehicle_registration: string | null;
   expiry_date: string;
   days_left: number;
@@ -25,7 +35,12 @@ type ExpiringPage = {
 const windows = [7, 15, 30, 60];
 const DOC_NAMES: Record<string, string> = {
   PUC: "PUC",
+  RC: "RC",
   DRIVING_LICENCE: "Driving licence",
+  INSURANCE: "Insurance",
+  FITNESS: "Fitness certificate",
+  STATE_PERMIT: "State permit",
+  NATIONAL_PERMIT: "National permit",
 };
 const docName = (type: string) => DOC_NAMES[type] ?? label(type);
 
@@ -42,7 +57,13 @@ function remind(actions: Actions, d: ExpiringDocument) {
         recorded.
       </p>
     ),
-    fields: [{ name: "reason", label: "Reason", required: true }],
+    fields: [
+      {
+        name: "reason",
+        label: "Reason (at least 3 characters)",
+        required: true,
+      },
+    ],
     submitLabel: "Send reminder",
     submit: async (form) => {
       const reason = String(form.get("reason") || "").trim();
@@ -60,8 +81,10 @@ function remind(actions: Actions, d: ExpiringDocument) {
   });
 }
 
-/** Licences, insurance, PUC and fitness that expire soon or already have. Drivers are reminded 15 and 4 days ahead. */
+/** Licences, RC, insurance, PUC and fitness that expire soon or already have. Drivers are reminded 15 and 4 days ahead. */
 export function ExpiringDocuments({ actions }: { actions: Actions }) {
+  const { loaded, can } = useWorkspace();
+  const canReviewKyc = loaded && can("kyc.review");
   const [days, setDays] = useState(30);
   const [expired, setExpired] = useState(true);
   const [cursors, setCursors] = useState<string[]>([""]);
@@ -71,7 +94,10 @@ export function ExpiringDocuments({ actions }: { actions: Actions }) {
     limit: "25",
   });
   if (cursors.at(-1)) params.set("cursor", cursors.at(-1)!);
-  const state = useApi<[ExpiringPage]>([`/admin/documents/expiring?${params}`]);
+  const state = useApi<[ExpiringPage]>(
+    [`/admin/documents/expiring?${params}`],
+    canReviewKyc,
+  );
   const page = state.data?.[0];
 
   return (
@@ -173,26 +199,36 @@ export function ExpiringDocuments({ actions }: { actions: Actions }) {
                             ? "Today"
                             : `In ${d.days_left}d`}
                       </span>
-                      <small>
-                        {new Date(d.expiry_date).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </small>
+                      <small>{formatIstDate(d.expiry_date)}</small>
                     </td>
                     <td className="orders-date">
                       {d.reminder_sent_at ? dateTime(d.reminder_sent_at) : "—"}
                     </td>
                     <td className="staff-row-actions">
-                      <button
-                        type="button"
-                        className="dash-button"
-                        disabled={!d.driver && d.scope === "DRIVER"}
-                        onClick={() => remind(actions, d)}
-                      >
-                        <BellRing size={14} aria-hidden="true" /> Remind
-                      </button>
+                      <div className="drivers-row-actions">
+                        {d.driver?.id && (
+                          <Link
+                            href={`/partners/drivers/${encodeURIComponent(d.driver.id)}/verification`}
+                            className="dash-button inline-flex items-center gap-1 no-underline"
+                          >
+                            <ExternalLink size={13} aria-hidden="true" /> Review
+                            driver
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          className="dash-button"
+                          disabled={!d.driver}
+                          title={
+                            !d.driver
+                              ? "No active driver assigned to receive a reminder"
+                              : undefined
+                          }
+                          onClick={() => remind(actions, d)}
+                        >
+                          <BellRing size={14} aria-hidden="true" /> Remind
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

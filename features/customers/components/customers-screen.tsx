@@ -1,28 +1,34 @@
 "use client";
-import { useState } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Plus } from "lucide-react";
 import {
   api,
   dateTime,
+  exportData,
   label,
   number,
   phoneOf,
-  query,
   rupees,
+  scopeQuery,
   useApi,
+  useWorkspace,
   type Actions,
   type Page,
-  type Row,
 } from "@/lib/cms/client";
 import { clearOpenedRecord, useOpenedRecord } from "@/lib/cms/open-record";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
-import { type ScreenProps } from "@/components/cms/screen-utils";
+import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
 import { CustomerSidePanel, type Customer } from "./customer-side-panel";
 import {
-  createBusinessAccountDialog,
+  BusinessAccountDetailModal,
+  CreateBusinessAccountModal,
   editBusinessAccountDialog,
   triageWebEnquiryDialog,
+  WebEnquiryDetailModal,
+  type BusinessAccountItem,
+  type StaffOption,
+  type WebEnquiryItem,
 } from "./customer-dialogs";
 
 const segments = [
@@ -30,18 +36,43 @@ const segments = [
   { name: "B2C", type: "INDIVIDUAL" },
   { name: "B2B", type: "BUSINESS" },
 ] as const;
+
+const customerStatuses = [
+  { value: "", label: "All statuses" },
+  { value: "ACTIVE", label: "Active" },
+  { value: "SUSPENDED", label: "Suspended" },
+  { value: "BLOCKED", label: "Blocked" },
+] as const;
+
 const tabs = ["All customers", "B2B accounts", "Web enquiries"] as const;
 type Tab = (typeof tabs)[number];
 const openEnquiry = ["NEW", "ASSIGNED", "FOLLOW_UP"];
 
 export function CustomersScreen({ period, actions }: ScreenProps) {
-  const [tab, setTab] = useState<Tab>("All customers");
+  const { can, loaded } = useWorkspace();
+  const canCustomers = loaded && can("customers.manage");
+  const canPartners = loaded && can("partners.manage");
+  const canSupport = loaded && can("support.manage");
+
+  const defaultTab: Tab = canCustomers
+    ? "All customers"
+    : canPartners
+      ? "B2B accounts"
+      : "Web enquiries";
+  const [selectedTab, setSelectedTab] = useState<Tab | null>(null);
   // A search pick always lands on the main list.
   const searched = useOpenedRecord<Customer>("customer");
-  const shownTab: Tab = searched ? "All customers" : tab;
-  const enquiries = useApi<[Page<Row>]>(["/admin/web-enquiries?limit=50"]);
-  const openCount = enquiries.data?.[0].items.filter((e) =>
-    openEnquiry.includes(String(e.status)),
+  const shownTab: Tab = searched
+    ? "All customers"
+    : (selectedTab ?? defaultTab);
+
+  // Strictly gate /admin/web-enquiries on support.manage so Customers-only admins never hit 403.
+  const enquiryBadge = useApi<[Page<WebEnquiryItem>]>(
+    ["/admin/web-enquiries?limit=50"],
+    canSupport,
+  );
+  const openCount = enquiryBadge.data?.[0].items.filter((e) =>
+    openEnquiry.includes(e.status),
   ).length;
 
   return (
@@ -57,36 +88,61 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
               className={shownTab === t ? "active" : ""}
               onClick={() => {
                 clearOpenedRecord();
-                setTab(t);
+                setSelectedTab(t);
               }}
             >
               {t}
-              {t === "Web enquiries" && openCount ? ` (${openCount})` : ""}
+              {t === "Web enquiries" && canSupport && openCount
+                ? ` (${openCount})`
+                : ""}
             </button>
           ))}
         </div>
       </div>
 
       {shownTab === "All customers" && (
-        <AllCustomers period={period} actions={actions} />
-      )}
-      {shownTab === "B2B accounts" && <BusinessAccounts actions={actions} />}
-      {shownTab === "Web enquiries" && (
-        <Enquiries
+        <AllCustomers
+          period={period}
           actions={actions}
-          rows={enquiries.data?.[0].items}
-          error={enquiries.error}
+          allowed={canCustomers}
+          loaded={loaded}
         />
+      )}
+      {shownTab === "B2B accounts" && (
+        <BusinessAccounts
+          actions={actions}
+          allowed={canPartners}
+          loaded={loaded}
+        />
+      )}
+      {shownTab === "Web enquiries" && (
+        <Enquiries actions={actions} allowed={canSupport} loaded={loaded} />
       )}
     </div>
   );
 }
 
-function AllCustomers({ period, actions }: ScreenProps) {
+function AllCustomers({
+  period,
+  actions,
+  allowed,
+  loaded,
+}: ScreenProps & { allowed: boolean; loaded: boolean }) {
+  const { activeMarket, can } = useWorkspace();
+  const canExport = loaded && can("data.export");
   const [segment, setSegment] = useState(0);
+  const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
   // A record picked in global search: shown until another row is picked.
   const opened = useOpenedRecord<Customer>("customer");
   const pick = (id: string) => {
@@ -94,16 +150,49 @@ function AllCustomers({ period, actions }: ScreenProps) {
     setSelectedId(id);
   };
   const cursor = cursors.at(-1) || "";
-  const list = useApi<[Page<Customer>]>([
-    `/admin/customers?${query(period, { customer_type: segments[segment].type, q: search, cursor, limit: "12" })}`,
-  ]);
+  const marketId = activeMarket?.id;
+
+  const list = useApi<[Page<Customer>]>(
+    [
+      `/admin/customers?${scopeQuery(period, marketId, {
+        customer_type: segments[segment].type,
+        status,
+        q,
+        cursor,
+        limit: "12",
+      })}`,
+    ],
+    allowed,
+  );
   // Segment counts: one tiny page per segment, read for its total.
   const counts = useApi<[Page<Customer>, Page<Customer>, Page<Customer>]>(
     segments.map(
       (s) =>
-        `/admin/customers?${query(period, { customer_type: s.type, q: search, limit: "1" })}`,
+        `/admin/customers?${scopeQuery(period, marketId, {
+          customer_type: s.type,
+          status,
+          q,
+          limit: "1",
+        })}`,
     ),
+    allowed,
   );
+
+  if (!loaded) return <LoadState error={null} retry={actions.refresh} />;
+  if (!allowed) {
+    return (
+      <DashCard
+        title="Customers"
+        sub="Requires the customers.manage permission."
+      >
+        <p className="dash-empty orders-empty">
+          Ask a super admin for <code>customers.manage</code> to view the
+          customer registry.
+        </p>
+      </DashCard>
+    );
+  }
+
   const rows = list.data?.[0];
   const current =
     opened ??
@@ -144,6 +233,20 @@ function AllCustomers({ period, actions }: ScreenProps) {
               </button>
             ))}
           </div>
+          <select
+            aria-label="Customer status"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setCursors([""]);
+            }}
+          >
+            {customerStatuses.map((st) => (
+              <option key={st.value || "all"} value={st.value}>
+                {st.label}
+              </option>
+            ))}
+          </select>
           <input
             aria-label="Search customers"
             placeholder="Search name, phone, email or customer number"
@@ -153,6 +256,33 @@ function AllCustomers({ period, actions }: ScreenProps) {
               setCursors([""]);
             }}
           />
+          {canExport && (
+            <button
+              type="button"
+              className="dash-button live-refresh"
+              disabled={exporting}
+              onClick={async () => {
+                setExporting(true);
+                await attempt(actions, async () => {
+                  const n = await exportData(
+                    "customers",
+                    period,
+                    {
+                      customer_type: segments[segment].type,
+                      status,
+                      q,
+                    },
+                    { marketId },
+                  );
+                  actions.notify(`${number(n)} customers exported.`);
+                });
+                setExporting(false);
+              }}
+            >
+              <Download size={13} aria-hidden="true" />{" "}
+              {exporting ? "Exporting…" : "Export CSV"}
+            </button>
+          )}
         </div>
 
         {!rows ? (
@@ -237,7 +367,8 @@ function AllCustomers({ period, actions }: ScreenProps) {
               </table>
             </div>
             <p className="drivers-hint">
-              Orders and spend cover the selected period.
+              Orders and spend cover the selected period
+              {activeMarket ? ` in ${activeMarket.name}` : ""}.
             </p>
             <Pager
               count={rows.total_count}
@@ -262,93 +393,226 @@ function AllCustomers({ period, actions }: ScreenProps) {
   );
 }
 
-function BusinessAccounts({ actions }: { actions: Actions }) {
-  const list = useApi<[Page<Row>]>(["/admin/business-accounts?limit=50"]);
+function BusinessAccounts({
+  actions,
+  allowed,
+  loaded,
+}: {
+  actions: Actions;
+  allowed: boolean;
+  loaded: boolean;
+}) {
+  const { can } = useWorkspace();
+  const canExport = loaded && can("data.export");
+  const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("");
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const cursor = cursors.at(-1) || "";
+  const params = new URLSearchParams({ limit: "25" });
+  if (q) params.set("q", q);
+  if (status) params.set("status", status);
+  if (cursor) params.set("cursor", cursor);
+
+  const list = useApi<[Page<BusinessAccountItem>]>(
+    [`/admin/business-accounts?${params}`],
+    allowed,
+  );
+
+  if (!loaded) return <LoadState error={null} retry={actions.refresh} />;
+  if (!allowed) {
+    return (
+      <DashCard
+        title="Business accounts"
+        sub="Requires the partners.manage permission."
+      >
+        <p className="dash-empty orders-empty">
+          Ask a super admin for <code>partners.manage</code> to view or manage
+          B2B commercial accounts.
+        </p>
+      </DashCard>
+    );
+  }
+
   const rows = list.data?.[0];
+
   return (
-    <DashCard
-      title="Business accounts"
-      sub="Companies with a commercial profile. Billing terms are information only for now."
-      action={
-        <button
-          type="button"
-          className="button primary drivers-small"
-          onClick={() => createBusinessAccountDialog(actions)}
-        >
-          <Plus size={13} aria-hidden="true" /> Add account
-        </button>
-      }
-    >
-      {!rows ? (
-        <LoadState error={list.error} retry={actions.refresh} />
-      ) : rows.items.length === 0 ? (
-        <p className="dash-empty orders-empty">No business accounts yet.</p>
-      ) : (
-        <div className="orders-table-wrap">
-          <table className="dash-table">
-            <thead>
-              <tr>
-                <th>Company</th>
-                <th>Code</th>
-                <th>Billing</th>
-                <th>Credit</th>
-                <th>Status</th>
-                <th>Since</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.items.map((a) => (
-                <tr key={String(a.id)}>
-                  <td>
-                    <strong>{String(a.display_name)}</strong>
-                    <small>{String(a.customer_number)}</small>
-                  </td>
-                  <td>
-                    <code className="customers-code">
-                      {String(a.account_code)}
-                    </code>
-                  </td>
-                  <td>
-                    {terms(String(a.payment_terms))}
-                    {a.gstin ? <small>GSTIN {String(a.gstin)}</small> : null}
-                  </td>
-                  <td>
-                    {a.credit_limit == null ? "—" : rupees(a.credit_limit)}
-                    <small>
-                      {a.credit_used == null
-                        ? "Used: n/a until postpaid"
-                        : `Used ${rupees(a.credit_used)}`}
-                    </small>
-                  </td>
-                  <td>
-                    <span
-                      className={
-                        "order-pill " + (a.status === "ACTIVE" ? "good" : "")
-                      }
-                    >
-                      {label(a.status)}
-                    </span>
-                  </td>
-                  <td className="orders-date">{dateTime(a.created_at)}</td>
-                  <td>
-                    <div className="drivers-row-actions">
-                      <button
-                        type="button"
-                        className="dash-button"
-                        onClick={() => editBusinessAccountDialog(actions, a)}
-                      >
-                        Edit terms
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <>
+      <DashCard
+        title="Business accounts"
+        sub="Companies with a commercial profile. Billing terms are information only for now."
+        action={
+          <div className="drivers-row-actions">
+            {canExport && (
+              <button
+                type="button"
+                className="dash-button live-refresh"
+                disabled={exporting}
+                onClick={async () => {
+                  setExporting(true);
+                  await attempt(actions, async () => {
+                    const n = await exportData("business_accounts", null, {
+                      q,
+                      status,
+                    });
+                    actions.notify(`${number(n)} business accounts exported.`);
+                  });
+                  setExporting(false);
+                }}
+              >
+                <Download size={13} aria-hidden="true" />{" "}
+                {exporting ? "Exporting…" : "Export CSV"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="button primary drivers-small"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus size={13} aria-hidden="true" /> Add account
+            </button>
+          </div>
+        }
+      >
+        <div className="drivers-filters">
+          <input
+            aria-label="Search business accounts"
+            placeholder="Search company name or account code"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCursors([""]);
+            }}
+          />
+          <select
+            aria-label="Business account status"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setCursors([""]);
+            }}
+          >
+            <option value="">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </select>
         </div>
+
+        {!rows ? (
+          <LoadState error={list.error} retry={actions.refresh} />
+        ) : rows.items.length === 0 ? (
+          <p className="dash-empty orders-empty">
+            {q || status
+              ? "No business accounts match."
+              : "No business accounts yet."}
+          </p>
+        ) : (
+          <>
+            <div className="orders-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Code</th>
+                    <th>Billing</th>
+                    <th>Credit</th>
+                    <th>Status</th>
+                    <th>Since</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.items.map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <strong>{a.display_name}</strong>
+                        <small>{a.customer_number}</small>
+                      </td>
+                      <td>
+                        <code className="customers-code">{a.account_code}</code>
+                      </td>
+                      <td>
+                        {terms(a.payment_terms)}
+                        {a.gstin ? <small>GSTIN {a.gstin}</small> : null}
+                      </td>
+                      <td>
+                        {a.credit_limit == null ? "—" : rupees(a.credit_limit)}
+                        <small>
+                          {a.credit_used == null
+                            ? "Used: n/a until postpaid"
+                            : `Used ${rupees(a.credit_used)}`}
+                        </small>
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " +
+                            (a.status === "ACTIVE" ? "good" : "")
+                          }
+                        >
+                          {label(a.status)}
+                        </span>
+                      </td>
+                      <td className="orders-date">{dateTime(a.created_at)}</td>
+                      <td>
+                        <div className="drivers-row-actions">
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() => setDetailId(a.id)}
+                          >
+                            Details
+                          </button>
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() =>
+                              editBusinessAccountDialog(actions, a)
+                            }
+                          >
+                            Edit terms
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager
+              count={rows.total_count}
+              cursor={cursor}
+              next={rows.next_cursor}
+              onNext={(next) => setCursors([...cursors, next])}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+            />
+          </>
+        )}
+      </DashCard>
+
+      {createOpen && (
+        <CreateBusinessAccountModal
+          actions={actions}
+          onClose={() => setCreateOpen(false)}
+        />
       )}
-    </DashCard>
+      {detailId && (
+        <BusinessAccountDetailModal
+          accountId={detailId}
+          actions={actions}
+          onClose={() => setDetailId(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -370,28 +634,100 @@ const enquiryTone: Record<string, string> = {
   SPAM: "",
 };
 
+const ENQUIRY_STATUSES = [
+  "",
+  "NEW",
+  "ASSIGNED",
+  "FOLLOW_UP",
+  "RESOLVED",
+  "SPAM",
+] as const;
+
 function Enquiries({
   actions,
-  rows,
-  error,
+  allowed,
+  loaded,
 }: {
   actions: Actions;
-  rows: Row[] | undefined;
-  error: string | null;
+  allowed: boolean;
+  loaded: boolean;
 }) {
+  const { user, can } = useWorkspace();
+  const myId = user?.id ?? null;
+  const canStaff = loaded && can("staff.manage");
+
+  const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [cursors, setCursors] = useState<string[]>([""]);
   const [busy, setBusy] = useState("");
-  const setStatus = async (enquiry: Row, status: string) => {
-    setBusy(`${enquiry.id}:${status}`);
+  const [detailId, setDetailId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const cursor = cursors.at(-1) || "";
+  const params = new URLSearchParams({ limit: "25" });
+  if (q) params.set("q", q);
+  if (statusFilter) params.set("status", statusFilter);
+  if (cursor) params.set("cursor", cursor);
+
+  const list = useApi<[Page<WebEnquiryItem>]>(
+    [`/admin/web-enquiries?${params}`],
+    allowed,
+  );
+  const staffQuery = useApi<[Page<StaffOption>]>(
+    ["/admin/staff?status=ACTIVE&limit=100"],
+    allowed && canStaff,
+  );
+  const staffList = useMemo(
+    () => staffQuery.data?.[0].items ?? [],
+    [staffQuery.data],
+  );
+  const staffById = useMemo(
+    () => new Map(staffList.map((s) => [s.id, s])),
+    [staffList],
+  );
+
+  if (!loaded) return <LoadState error={null} retry={actions.refresh} />;
+  if (!allowed) {
+    return (
+      <DashCard
+        title="Web enquiries"
+        sub="Requires the support.manage permission."
+      >
+        <p className="dash-empty orders-empty">
+          Ask a super admin for <code>support.manage</code> to triage website
+          enquiries.
+        </p>
+      </DashCard>
+    );
+  }
+
+  const page = list.data?.[0] ?? null;
+
+  const ownerLabel = (uid: string | null) => {
+    if (!uid) return "Unassigned";
+    if (uid === myId) return "You";
+    const s = staffById.get(uid);
+    return s?.name || s?.email || `Admin ${uid.slice(0, 8)}`;
+  };
+
+  const setStatus = async (enquiry: WebEnquiryItem, nextStatus: string) => {
+    setBusy(`${enquiry.id}:${nextStatus}`);
     try {
       await api(`/admin/web-enquiries/${enquiry.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          status,
-          reason: `Marked ${label(status).toLowerCase()} from Customers`,
+          status: nextStatus,
+          version: enquiry.version,
+          reason: `Marked ${label(nextStatus).toLowerCase()} from Customers`,
         }),
       });
       actions.refresh();
-      actions.notify(`${enquiry.contact_name} marked ${label(status)}.`);
+      actions.notify(`${enquiry.contact_name} marked ${label(nextStatus)}.`);
     } catch (e) {
       actions.notify(e instanceof Error ? e.message : "Update failed.");
     } finally {
@@ -400,79 +736,152 @@ function Enquiries({
   };
 
   return (
-    <DashCard
-      title="Web enquiries"
-      sub="Contact requests from the website, newest first."
-    >
-      {!rows ? (
-        <LoadState error={error} retry={actions.refresh} />
-      ) : rows.length === 0 ? (
-        <p className="dash-empty orders-empty">No enquiries yet.</p>
-      ) : (
-        <div className="orders-table-wrap">
-          <table className="dash-table">
-            <thead>
-              <tr>
-                <th>Contact</th>
-                <th>Reason</th>
-                <th>Received</th>
-                <th>Status</th>
-                <th>Change status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((e) => (
-                <tr key={String(e.id)}>
-                  <td>
-                    <strong>{String(e.contact_name)}</strong>
-                    <small>
-                      {[e.company_name, e.email || phoneOf(e)]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                  </td>
-                  <td className="customers-message">
-                    {label(e.reason_code)}
-                    {e.message ? <small>{String(e.message)}</small> : null}
-                  </td>
-                  <td className="orders-date">{dateTime(e.received_at)}</td>
-                  <td>
-                    <span
-                      className={
-                        "order-pill " + (enquiryTone[String(e.status)] ?? "")
-                      }
-                    >
-                      {label(e.status)}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="drivers-row-actions customers-status">
-                      {["ASSIGNED", "RESOLVED", "SPAM"].map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          className="dash-button"
-                          disabled={busy !== "" || e.status === s}
-                          onClick={() => setStatus(e, s)}
-                        >
-                          {busy === `${e.id}:${s}` ? "…" : label(s)}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        className="dash-button"
-                        onClick={() => triageWebEnquiryDialog(actions, e)}
-                      >
-                        Note
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <>
+      <DashCard
+        title="Web enquiries"
+        sub="Contact requests from the website, newest first."
+      >
+        <div className="drivers-filters">
+          <input
+            aria-label="Search web enquiries"
+            placeholder="Search contact name, email, or phone digits"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCursors([""]);
+            }}
+          />
+          <div className="dash-segmented" role="group" aria-label="Status">
+            {ENQUIRY_STATUSES.map((s) => (
+              <button
+                key={s || "all"}
+                type="button"
+                aria-pressed={statusFilter === s}
+                className={statusFilter === s ? "active" : ""}
+                onClick={() => {
+                  setStatusFilter(s);
+                  setCursors([""]);
+                }}
+              >
+                {s ? label(s) : "All"}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {!page ? (
+          <LoadState error={list.error} retry={actions.refresh} />
+        ) : page.items.length === 0 ? (
+          <p className="dash-empty orders-empty">
+            {q || statusFilter ? "No enquiries match." : "No enquiries yet."}
+          </p>
+        ) : (
+          <>
+            <div className="orders-table-wrap">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Contact</th>
+                    <th>Reason & message</th>
+                    <th>Triage</th>
+                    <th>Received</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.items.map((e) => (
+                    <tr key={e.id}>
+                      <td>
+                        <strong>{e.contact_name}</strong>
+                        <small>
+                          {[e.email || phoneOf(e), label(e.source)]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </td>
+                      <td className="customers-message">
+                        {label(e.reason_code)}
+                        {e.message ? <small>{e.message}</small> : null}
+                      </td>
+                      <td>
+                        <span>{ownerLabel(e.owner_user_id)}</span>
+                        {e.follow_up_at && (
+                          <small>Follow-up: {dateTime(e.follow_up_at)}</small>
+                        )}
+                        {e.note && <small>Note: {e.note}</small>}
+                      </td>
+                      <td className="orders-date">{dateTime(e.received_at)}</td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " + (enquiryTone[e.status] ?? "")
+                          }
+                        >
+                          {label(e.status)}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="drivers-row-actions customers-status">
+                          {["ASSIGNED", "FOLLOW_UP", "RESOLVED", "SPAM"].map(
+                            (s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                className="dash-button"
+                                disabled={busy !== "" || e.status === s}
+                                onClick={() => void setStatus(e, s)}
+                              >
+                                {busy === `${e.id}:${s}` ? "…" : label(s)}
+                              </button>
+                            ),
+                          )}
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() =>
+                              triageWebEnquiryDialog(actions, e, {
+                                staff: staffList,
+                                myId,
+                              })
+                            }
+                          >
+                            Triage
+                          </button>
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() => setDetailId(e.id)}
+                          >
+                            Details
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager
+              count={page.total_count}
+              cursor={cursor}
+              next={page.next_cursor}
+              onNext={(next) => setCursors([...cursors, next])}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+            />
+          </>
+        )}
+      </DashCard>
+
+      {detailId && (
+        <WebEnquiryDetailModal
+          enquiryId={detailId}
+          staffById={staffById}
+          myId={myId}
+          actions={actions}
+          onClose={() => setDetailId(null)}
+        />
       )}
-    </DashCard>
+    </>
   );
 }

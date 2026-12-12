@@ -1,6 +1,8 @@
 "use client";
+
+import Link from "next/link";
 import { useState } from "react";
-import { Copy, KeyRound, Plus } from "lucide-react";
+import { Copy, History, KeyRound, Plus } from "lucide-react";
 import {
   api,
   dateTime,
@@ -8,6 +10,7 @@ import {
   post,
   RequestError,
   useApi,
+  useWorkspace,
   type Actions,
   type Page,
 } from "@/lib/cms/client";
@@ -37,7 +40,8 @@ type Role = {
 type Permission = { code: string; description: string };
 
 const STAFF_ERRORS: Record<string, string> = {
-  CANNOT_MODIFY_SELF: "You can't change your own account here.",
+  CANNOT_MODIFY_SELF:
+    "You can't change your own role, status or password here.",
   LAST_SUPER_ADMIN: "This is the last super admin. Add another one first.",
   STAFF_EMAIL_EXISTS: "Someone already uses that email.",
   STAFF_PHONE_EXISTS: "Someone already uses that phone number.",
@@ -49,10 +53,31 @@ const STAFF_ERRORS: Record<string, string> = {
   EMAIL_CHANGE_NOT_ALLOWED: "Staff can't change their own email.",
 };
 
-/** Turns a backend error code into a plain message; falls back to the backend's own text. */
+/** Turns a backend error code into a plain message; surfaces structured details when present. */
 function staffError(error: unknown): Error {
-  if (error instanceof RequestError && STAFF_ERRORS[error.code])
-    return new Error(STAFF_ERRORS[error.code]);
+  if (error instanceof RequestError) {
+    if (error.code === "EMAIL_DOMAIN_NOT_ALLOWED") {
+      const details = error.details as { allowed_domains?: unknown } | null;
+      const domains = Array.isArray(details?.allowed_domains)
+        ? details.allowed_domains.map((d) => String(d).trim()).filter(Boolean)
+        : [];
+      if (domains.length > 0) {
+        return new Error(
+          `That email domain isn't allowed for staff. Allowed domains: ${domains.join(", ")}.`,
+        );
+      }
+    }
+    if (error.code === "INVALID_PERMISSION_CODE") {
+      const details = error.details as { unknown_codes?: unknown } | null;
+      const unknown = Array.isArray(details?.unknown_codes)
+        ? details.unknown_codes.map(String).filter(Boolean)
+        : [];
+      if (unknown.length > 0) {
+        return new Error(`Unknown permission codes: ${unknown.join(", ")}.`);
+      }
+    }
+    if (STAFF_ERRORS[error.code]) return new Error(STAFF_ERRORS[error.code]);
+  }
   return error instanceof Error ? error : new Error("Request failed.");
 }
 
@@ -68,6 +93,7 @@ function showTemporaryPassword(
   actions: Actions,
   who: string,
   password: string,
+  sessionsRevoked?: number,
 ) {
   actions.dialog({
     title: "Temporary password",
@@ -77,6 +103,13 @@ function showTemporaryPassword(
           Give this to {who}. It is shown only once. They must choose a new
           password when they sign in.
         </p>
+        {typeof sessionsRevoked === "number" && (
+          <p className="muted">
+            {sessionsRevoked === 0
+              ? "No active sessions were signed out."
+              : `Revoked ${sessionsRevoked} active ${sessionsRevoked === 1 ? "session" : "sessions"}.`}
+          </p>
+        )}
         <p className="staff-temp-password">
           <code>{password}</code>
           <button
@@ -141,41 +174,52 @@ function addStaffDialog(actions: Actions, roles: Role[]) {
   });
 }
 
-function editStaffDialog(actions: Actions, roles: Role[], s: StaffItem) {
+function editStaffDialog(
+  actions: Actions,
+  roles: Role[],
+  s: StaffItem,
+  isSelf: boolean,
+) {
   actions.dialog({
     title: `Edit · ${s.name || s.email || s.phone}`,
     body: (
       <p className="muted">
-        Changing the role or suspending signs this person out.
+        {isSelf
+          ? "Only your display name can be edited on your own account. Ask another super admin to change your role or status."
+          : "Changing the role or suspending signs this person out immediately."}
       </p>
     ),
     fields: [
       { name: "name", label: "Name", value: s.name ?? "" },
       {
         name: "role_code",
-        label: "Role",
+        label: isSelf ? "Role (locked on self)" : "Role",
         value: s.role_code ?? "",
         options: roleOptions(roles),
+        disabled: isSelf,
       },
       {
         name: "status",
-        label: "Status",
+        label: isSelf ? "Status (locked on self)" : "Status",
         value: s.status === "SUSPENDED" ? "SUSPENDED" : "ACTIVE",
         options: [
           { value: "ACTIVE", label: "Active" },
           { value: "SUSPENDED", label: "Suspended" },
         ],
+        disabled: isSelf,
       },
       { name: "reason", label: "Reason", required: true },
     ],
     submit: async (form) => {
       const body: Record<string, string> = { reason: reasonOf(form) };
       const name = String(form.get("name") || "").trim();
-      const role = String(form.get("role_code") || "");
-      const status = String(form.get("status") || "");
       if (name && name !== (s.name ?? "")) body.name = name;
-      if (role && role !== s.role_code) body.role_code = role;
-      if (status && status !== s.status) body.status = status;
+      if (!isSelf) {
+        const role = String(form.get("role_code") || "");
+        const status = String(form.get("status") || "");
+        if (role && role !== s.role_code) body.role_code = role;
+        if (status && status !== s.status) body.status = status;
+      }
       if (Object.keys(body).length === 1) throw new Error("Nothing changed.");
       try {
         await api(`/admin/staff/${s.id}`, {
@@ -204,13 +248,22 @@ function resetPasswordDialog(actions: Actions, s: StaffItem) {
     submitLabel: "Reset password",
     submit: async (form) => {
       try {
-        const res = await post<{ temporary_password: string }>(
-          `/admin/staff/${s.id}/reset-password`,
-          { reason: reasonOf(form) },
-        );
+        const res = await post<{
+          temporary_password: string;
+          sessions_revoked: number;
+        }>(`/admin/staff/${s.id}/reset-password`, { reason: reasonOf(form) });
         actions.refresh();
+        actions.notify(
+          `Password reset. ${res.sessions_revoked} active ${res.sessions_revoked === 1 ? "session" : "sessions"} revoked.`,
+        );
         setTimeout(
-          () => showTemporaryPassword(actions, who, res.temporary_password),
+          () =>
+            showTemporaryPassword(
+              actions,
+              who,
+              res.temporary_password,
+              res.sessions_revoked,
+            ),
           0,
         );
       } catch (error) {
@@ -220,7 +273,22 @@ function resetPasswordDialog(actions: Actions, s: StaffItem) {
   });
 }
 
-export function StaffDirectory({ actions }: { actions: Actions }) {
+export function StaffDirectory({
+  actions,
+  currentUserId,
+  canAudit,
+}: {
+  actions: Actions;
+  currentUserId?: string | null;
+  canAudit?: boolean;
+}) {
+  const workspace = useWorkspace();
+  const selfId =
+    currentUserId !== undefined ? currentUserId : (workspace.user?.id ?? null);
+  const allowAuditLink =
+    canAudit !== undefined ? canAudit : workspace.can("audit.read");
+  const timeZone = workspace.activeMarket?.timezone || "Asia/Kolkata";
+
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
   const [status, setStatus] = useState("");
@@ -259,7 +327,7 @@ export function StaffDirectory({ actions }: { actions: Actions }) {
       <div className="orders-filters">
         <input
           aria-label="Search staff"
-          placeholder="Search name, email or phone"
+          placeholder="Search name or email"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -306,57 +374,109 @@ export function StaffDirectory({ actions }: { actions: Actions }) {
                 <tr>
                   <th>Name</th>
                   <th>Email</th>
-                  <th>Role</th>
+                  <th>Roles</th>
                   <th>Status</th>
                   <th>Last sign-in</th>
+                  <th>Created</th>
                   <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {state.data[0].items.map((s) => (
-                  <tr key={s.id}>
-                    <td>
-                      <strong>{s.name || "—"}</strong>
-                      <small className="drivers-hint">{s.phone}</small>
-                    </td>
-                    <td>{s.email || "—"}</td>
-                    <td>{s.role_code ? label(s.role_code) : "—"}</td>
-                    <td>
-                      <span
-                        className={
-                          "order-pill " +
-                          (s.status === "ACTIVE" ? "good" : "bad")
-                        }
-                      >
-                        {label(s.status)}
-                      </span>
-                      {s.must_change_password && (
-                        <small className="drivers-hint">
-                          Temporary password
-                        </small>
-                      )}
-                    </td>
-                    <td className="orders-date">
-                      {s.last_login_at ? dateTime(s.last_login_at) : "Never"}
-                    </td>
-                    <td className="staff-row-actions">
-                      <button
-                        type="button"
-                        className="dash-button"
-                        onClick={() => editStaffDialog(actions, roles, s)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="dash-button"
-                        onClick={() => resetPasswordDialog(actions, s)}
-                      >
-                        <KeyRound size={14} aria-hidden="true" /> Reset
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {state.data[0].items.map((s) => {
+                  const isSelf = Boolean(selfId && s.id === selfId);
+                  const roleList =
+                    s.role_codes.length > 0
+                      ? s.role_codes
+                      : s.role_code
+                        ? [s.role_code]
+                        : [];
+                  return (
+                    <tr key={s.id}>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong>{s.name || "—"}</strong>
+                          {isSelf && (
+                            <span className="order-pill live">You</span>
+                          )}
+                        </div>
+                        <small className="drivers-hint">{s.phone}</small>
+                      </td>
+                      <td>{s.email || "—"}</td>
+                      <td>
+                        {roleList.length === 0 ? (
+                          "—"
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {roleList.map((code) => (
+                              <span key={code} className="order-pill">
+                                {label(code)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " +
+                            (s.status === "ACTIVE" ? "good" : "bad")
+                          }
+                        >
+                          {label(s.status)}
+                        </span>
+                        {s.must_change_password && (
+                          <small className="drivers-hint">
+                            Temporary password
+                          </small>
+                        )}
+                      </td>
+                      <td className="orders-date">
+                        {s.last_login_at
+                          ? dateTime(s.last_login_at, timeZone)
+                          : "Never"}
+                      </td>
+                      <td className="orders-date">
+                        {dateTime(s.created_at, timeZone)}
+                      </td>
+                      <td className="staff-row-actions">
+                        <button
+                          type="button"
+                          className="dash-button"
+                          onClick={() =>
+                            editStaffDialog(actions, roles, s, isSelf)
+                          }
+                        >
+                          Edit
+                        </button>
+                        {isSelf ? (
+                          <span
+                            className="text-[11px] text-[var(--muted)]"
+                            title="Use Change password on your account card"
+                          >
+                            Use Change password
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() => resetPasswordDialog(actions, s)}
+                          >
+                            <KeyRound size={14} aria-hidden="true" /> Reset
+                          </button>
+                        )}
+                        {allowAuditLink && (
+                          <Link
+                            href={`/audit?admin_user_id=${encodeURIComponent(s.id)}`}
+                            className="dash-button inline-flex items-center gap-1"
+                          >
+                            <History size={13} aria-hidden="true" /> View
+                            actions
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -391,6 +511,7 @@ export function RolePermissions({ actions }: { actions: Actions }) {
   const [roles, permissions] = state.data;
   const role = roles.find((r) => r.id === roleId) ?? roles[0];
   if (!role) return null;
+  const isSuperRole = role.code === "ADMIN_SUPER";
   const chosen = draft ?? new Set(role.permission_codes);
   const changed =
     draft !== null &&
@@ -425,26 +546,38 @@ export function RolePermissions({ actions }: { actions: Actions }) {
         <legend className="staff-perms-legend">
           Permissions for {label(role.code)}
         </legend>
-        {permissions.map((p) => (
-          <label key={p.code} title={p.code}>
-            <input
-              type="checkbox"
-              checked={chosen.has(p.code)}
-              onChange={(e) => {
-                const next = new Set(chosen);
-                if (e.target.checked) next.add(p.code);
-                else next.delete(p.code);
-                setDraft(next);
-              }}
-            />
-            <span>
-              <strong>{p.code}</strong>
-              {p.description && p.description !== p.code && (
-                <small>{p.description}</small>
-              )}
-            </span>
-          </label>
-        ))}
+        {permissions.map((p) => {
+          const locked = isSuperRole && p.code === "staff.manage";
+          return (
+            <label
+              key={p.code}
+              title={locked ? `${p.code} (required for Super Admin)` : p.code}
+            >
+              <input
+                type="checkbox"
+                checked={locked || chosen.has(p.code)}
+                disabled={saving || locked}
+                onChange={(e) => {
+                  if (locked) return;
+                  const next = new Set(chosen);
+                  if (e.target.checked) next.add(p.code);
+                  else next.delete(p.code);
+                  if (isSuperRole) next.add("staff.manage");
+                  setDraft(next);
+                }}
+              />
+              <span>
+                <strong>{p.code}</strong>
+                {locked && (
+                  <small>Required for Super Admin (cannot be removed)</small>
+                )}
+                {p.description && p.description !== p.code && (
+                  <small>{p.description}</small>
+                )}
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
       {changed && (
         <form
@@ -456,17 +589,25 @@ export function RolePermissions({ actions }: { actions: Actions }) {
                 throw new Error("Give a reason (at least 3 characters).");
               setSaving(true);
               try {
-                await api(`/admin/roles/${role.id}/permissions`, {
-                  method: "PUT",
-                  body: JSON.stringify({
-                    permission_codes: [...chosen],
-                    reason: reason.trim(),
-                  }),
-                });
+                const payloadCodes = new Set(chosen);
+                if (isSuperRole) payloadCodes.add("staff.manage");
+                const res = await api<{ sessions_refreshed?: number }>(
+                  `/admin/roles/${role.id}/permissions`,
+                  {
+                    method: "PUT",
+                    body: JSON.stringify({
+                      permission_codes: [...payloadCodes],
+                      reason: reason.trim(),
+                    }),
+                  },
+                );
+                const refreshed = res.sessions_refreshed ?? 0;
                 setDraft(null);
                 setReason("");
                 actions.refresh();
-                actions.notify(`${label(role.code)} permissions saved.`);
+                actions.notify(
+                  `${label(role.code)} permissions saved. ${refreshed} active ${refreshed === 1 ? "session" : "sessions"} refreshed.`,
+                );
               } catch (error) {
                 throw staffError(error);
               } finally {

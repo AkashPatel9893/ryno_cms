@@ -3,8 +3,9 @@ import Link from "next/link";
 import Image from "next/image";
 import { navGroups, type Section } from "@/components/cms/navigation";
 import { useNavCounts } from "@/components/cms/nav-counts";
+import { useWorkspace } from "@/lib/cms/client";
 
-/** Grouped navigation: Operate, Supply, Money, Grow, Admin. */
+/** Grouped navigation: Operate, Supply, Money, Grow, Admin — filtered by RBAC permissions. */
 export function Sidebar({
   mobile,
   setMobile,
@@ -14,7 +15,18 @@ export function Sidebar({
   setMobile: (value: boolean) => void;
   section: Section;
 }) {
+  const { loaded, canAny } = useWorkspace();
   const counts = useNavCounts();
+
+  const visibleGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: loaded
+        ? group.items.filter((item) => canAny(...item.requiredPerms))
+        : group.items,
+    }))
+    .filter((group) => group.items.length > 0);
+
   return (
     <aside className={"sidebar " + (mobile ? "open" : "")}>
       <Link href="/" className="brand" aria-label="Ryno mobility home">
@@ -27,7 +39,7 @@ export function Sidebar({
         />
       </Link>
       <nav aria-label="Main navigation">
-        {navGroups.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.title} className="nav-group">
             <span className="nav-group-title">{group.title}</span>
             {group.items.map((item) => {

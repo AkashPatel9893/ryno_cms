@@ -5,26 +5,31 @@ import { Check, Menu, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
+  AccessDenied,
+  WorkspaceProvider,
   api,
-  clearAdminSession,
-  ensureAdminToken,
   dateTime,
+  ensureAdminToken,
+  logoutAdmin,
   useApi,
   type Actions,
   type Dialog,
-  type Page,
-  type Row,
+  type OpsAlertList,
+  type WorkspaceContext,
 } from "@/lib/cms/client";
 import { PeriodControl } from "@/components/cms/period-control";
 import { AccountMenu } from "@/components/cms/account-menu";
 import { AlertsPopover } from "@/components/cms/alerts-popover";
 import { BackendHealth } from "@/components/cms/backend-health";
 import { CommandSearch } from "@/components/cms/command-search";
+import { MarketSwitcher } from "@/components/cms/market-switcher";
 import { Modal } from "@/components/cms/modal";
 import { Sidebar } from "@/components/cms/sidebar";
 import {
   descriptions,
+  firstAllowedSlug,
   navItems,
   type Section,
 } from "@/components/cms/navigation";
@@ -32,21 +37,24 @@ import { reportingPeriods } from "@/lib/cms/reporting-periods";
 import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import {
   initializeReportingPeriod,
+  initializeSelectedMarket,
+  readStoredMarketId,
   setMobileNavigationOpen,
   setReportingPeriod,
+  setSelectedMarketId,
 } from "@/lib/store/workspace-slice";
 import { setSignedIn } from "@/lib/store/session-slice";
 import { RecordDetail } from "@/components/cms/ui";
 import { Spinner } from "@/components/ui/spinner";
 import { useSupportLive } from "@/features/support/live";
 import { PageSkeleton } from "@/components/cms/loading-state";
+import { openChangePasswordDialog } from "@/features/auth/components/change-password-dialog";
 
 /**
  * Each screen is its own chunk, loaded when it is opened, so the first page does not download
  * every screen (and the map library) up front.
  */
 const loading = () => <ScreenLoading />;
-// Signed-in staff never need the sign-in form (and its form checks), so it loads on its own too.
 const LoginGate = dynamic(
   () =>
     import("@/features/auth/components/login-gate").then((m) => m.LoginGate),
@@ -63,6 +71,20 @@ const OrdersScreen = dynamic(
   () =>
     import("@/features/orders/components/orders-screen").then(
       (m) => m.OrdersScreen,
+    ),
+  { loading },
+);
+const AlertsScreen = dynamic(
+  () =>
+    import("@/features/alerts/components/alerts-screen").then(
+      (m) => m.AlertsScreen,
+    ),
+  { loading },
+);
+const AuditScreen = dynamic(
+  () =>
+    import("@/features/audit/components/audit-screen").then(
+      (m) => m.AuditScreen,
     ),
   { loading },
 );
@@ -177,13 +199,16 @@ export default function Workspace({
   section?: Section;
   verificationDriverId?: string;
 }) {
-  const sectionLabel =
-    navItems.find((item) => item.section === section)?.label ?? section;
+  const router = useRouter();
+  const currentNav = navItems.find((item) => item.section === section);
+  const sectionLabel = currentNav?.label ?? section;
   const dispatch = useAppDispatch();
   const queryClient = useQueryClient();
-  const { mobileNavigationOpen: mobile, period } = useAppSelector(
-    (state) => state.workspace,
-  );
+  const {
+    mobileNavigationOpen: mobile,
+    period,
+    selectedMarketId,
+  } = useAppSelector((state) => state.workspace);
   const { signedIn, checked: sessionChecked } = useAppSelector(
     (state) => state.session,
   );
@@ -193,27 +218,18 @@ export default function Workspace({
   const [periods, setPeriods] = useState<ReturnType<typeof reportingPeriods>>(
     [],
   );
+
   // Read the clock after mount: the current date is not stable across prerender.
   useEffect(() => {
-    // Clear credentials left by a pre-hydration form submission without reloading.
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("phone") || url.searchParams.has("code")) {
-      url.searchParams.delete("phone");
-      url.searchParams.delete("code");
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${url.pathname}${url.search}${url.hash}`,
-      );
-    }
     const next = reportingPeriods();
-    // Deliberate: the date must be read after mount, so this state cannot be derived during render.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPeriods(next);
     const monthToDate = next.find((item) => item.id === "month-to-date")!;
     dispatch(
       initializeReportingPeriod({ from: monthToDate.from, to: monthToDate.to }),
     );
+    const storedMarket = readStoredMarketId();
+    if (storedMarket) dispatch(initializeSelectedMarket(storedMarket));
     if (sessionChecked) return;
     let active = true;
     void ensureAdminToken()
@@ -227,14 +243,71 @@ export default function Workspace({
       active = false;
     };
   }, [dispatch, sessionChecked]);
+
   const [dialog, setDialog] = useState<(Dialog & { id: number }) | null>(null);
-  const context = useApi<
-    [{ user: Row; server_time: string; markets: Row[]; roles?: string[] }]
-  >(["/admin/workspace"], signedIn);
-  const alerts = useApi<[Page<Row>]>(["/admin/alerts?limit=10"], signedIn);
-  // Support inbox and live-chat queue sockets; keeps the sidebar's ticket count live too.
-  useSupportLive(signedIn);
-  const currentUser = context.data?.[0].user;
+  const context = useApi<[WorkspaceContext]>(["/admin/workspace"], signedIn);
+  const workspaceData = context.data?.[0] ?? null;
+  const permSet = new Set(workspaceData?.permissions ?? []);
+  const can = (perm: string) =>
+    permSet.has(perm as WorkspaceContext["permissions"][number]);
+  const canAny = (...perms: WorkspaceContext["permissions"][number][]) =>
+    perms.length === 0 || perms.some((p) => permSet.has(p));
+
+  const canAlerts = Boolean(workspaceData) && can("alerts.manage");
+  const canSupport = Boolean(workspaceData) && can("support.manage");
+
+  // Hydrate default market once `/admin/workspace` resolves.
+  useEffect(() => {
+    if (!workspaceData?.markets?.length) return;
+    const validSelected =
+      selectedMarketId &&
+      workspaceData.markets.some((m) => m.id === selectedMarketId);
+    if (!validSelected) {
+      const fallback =
+        workspaceData.selected_market_id ??
+        workspaceData.markets.find((m) => m.is_active)?.id ??
+        workspaceData.markets[0].id;
+      dispatch(setSelectedMarketId(fallback));
+    }
+  }, [workspaceData, selectedMarketId, dispatch]);
+
+  // If user landed on `/` (Dashboard) without `analytics.read`, redirect to their first allowed screen.
+  const sectionAllowed =
+    !workspaceData ||
+    !currentNav?.requiredPerms.length ||
+    canAny(...currentNav.requiredPerms);
+
+  useEffect(() => {
+    if (
+      signedIn &&
+      workspaceData &&
+      section === "Dashboard" &&
+      !sectionAllowed
+    ) {
+      router.replace(firstAllowedSlug(canAny));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn, workspaceData, section, sectionAllowed]);
+
+  // Poll only OPEN operational alerts (60s) when the admin has `alerts.manage`.
+  const alerts = useApi<[OpsAlertList]>(
+    ["/admin/alerts?status=OPEN&limit=20"],
+    signedIn && canAlerts,
+    60_000,
+  );
+  // Gate Support WebSockets strictly on `support.manage` so non-support roles never trigger 4401 storms.
+  useSupportLive(signedIn && canSupport);
+
+  const currentUser = workspaceData?.user ?? null;
+  const activeMarket =
+    workspaceData?.markets.find((m) => m.id === selectedMarketId) ??
+    workspaceData?.markets.find(
+      (m) => m.id === workspaceData.selected_market_id,
+    ) ??
+    workspaceData?.markets.find((m) => m.is_active) ??
+    workspaceData?.markets[0] ??
+    null;
+
   function notify(message: string) {
     setToast(message);
     setTimeout(() => setToast(""), 5000);
@@ -287,7 +360,6 @@ export default function Workspace({
   };
 
   useEffect(() => {
-    // An expired or missing session returns to the full-page sign-in (no pop-up, nothing else shown).
     const handleUnauthorized = (event: Event) => {
       const reason = (event as CustomEvent<{ reason?: string } | null>).detail
         ?.reason;
@@ -305,48 +377,73 @@ export default function Workspace({
       window.removeEventListener("ryno:admin_unauthorized", handleUnauthorized);
   }, [dispatch]);
 
+  const marketKey = activeMarket?.id ?? "all";
   const screen =
-    !period || !signedIn ? null : section === "Dashboard" ? (
-      <DashboardScreen {...{ period, actions }} />
+    !period || !signedIn ? null : !workspaceData && context.loading ? (
+      <ScreenLoading />
+    ) : !sectionAllowed ? (
+      <AccessDenied
+        sectionLabel={sectionLabel}
+        requiredPerms={currentNav?.requiredPerms}
+      />
+    ) : section === "Dashboard" ? (
+      <DashboardScreen key={"dash-" + marketKey} {...{ period, actions }} />
     ) : section === "Orders" ? (
-      <OrdersScreen key={period.from + period.to} {...{ period, actions }} />
+      <OrdersScreen
+        key={"orders-" + marketKey + period.from + period.to}
+        {...{ period, actions }}
+      />
+    ) : section === "Alerts" ? (
+      <AlertsScreen {...{ period, actions }} />
+    ) : section === "Audit" ? (
+      <AuditScreen
+        key={"audit-" + period.from + period.to}
+        {...{ period, actions }}
+      />
     ) : section === "Marketing" ? (
-      <MarketingScreen {...{ period, actions }} />
+      <MarketingScreen key={"mkt-" + marketKey} {...{ period, actions }} />
     ) : section === "Partners" && verificationDriverId ? (
       <DriverVerificationScreen
         driverId={verificationDriverId}
         actions={actions}
       />
     ) : section === "Partners" ? (
-      <DriversScreen key={period.from + period.to} {...{ period, actions }} />
+      <DriversScreen
+        key={"drv-" + marketKey + period.from + period.to}
+        {...{ period, actions }}
+      />
     ) : section === "Customers" ? (
-      <CustomersScreen key={period.from + period.to} {...{ period, actions }} />
+      <CustomersScreen
+        key={"cust-" + marketKey + period.from + period.to}
+        {...{ period, actions }}
+      />
     ) : section === "Zones" ? (
-      <ZonesScreen {...{ period, actions }} />
+      <ZonesScreen key={"zones-" + marketKey} {...{ period, actions }} />
     ) : section === "Analytics" ? (
-      <AnalyticsScreen {...{ period, actions }} />
+      <AnalyticsScreen key={"an-" + marketKey} {...{ period, actions }} />
     ) : section === "Data" ? (
-      <DataScreen {...{ period, actions }} />
+      <DataScreen key={"data-" + marketKey} {...{ period, actions }} />
     ) : section === "Payments" ? (
       <PaymentsReportsScreen
-        key={"payments" + period.from + period.to}
+        key={"payments-" + marketKey + period.from + period.to}
         {...{ period, actions }}
       />
     ) : section === "Staff" ? (
       <StaffScreen {...{ period, actions }} />
     ) : section === "Pricing" ? (
-      <PricingScreen {...{ period, actions }} />
+      <PricingScreen key={"pricing-" + marketKey} {...{ period, actions }} />
     ) : section === "Live map" ? (
-      <LiveMapScreen {...{ period, actions }} />
+      <LiveMapScreen key={"map-" + marketKey} {...{ period, actions }} />
     ) : section === "Safety" ? (
       <SafetyScreen {...{ period, actions }} />
     ) : section === "Support" ? (
       <SupportScreen {...{ period, actions }} />
     ) : section === "Incentives" ? (
-      <IncentivesScreen {...{ period, actions }} />
+      <IncentivesScreen key={"inc-" + marketKey} {...{ period, actions }} />
     ) : section === "Settings" ? (
-      <SettingsScreen {...{ period, actions }} />
+      <SettingsScreen key={"set-" + marketKey} {...{ period, actions }} />
     ) : null;
+
   if (!sessionChecked) {
     return (
       <div
@@ -379,122 +476,147 @@ export default function Workspace({
       />
     );
   }
+
+  const marketTz = activeMarket?.timezone || "Asia/Kolkata";
+  const showPeriodControl =
+    !verificationDriverId && (currentNav?.usesPeriod ?? true);
+
   return (
-    <div className="workspace">
-      {mobile && (
-        <button
-          className="mobile-scrim"
-          aria-label="Close navigation"
-          onClick={() => setMobile(false)}
-        />
-      )}
-      <Sidebar {...{ mobile, setMobile, section }} />
-      <div className="main-shell">
-        <header>
-          <div className="breadcrumb">
-            <button
-              className="mobile-toggle"
-              aria-label="Toggle navigation"
-              aria-expanded={mobile}
-              onClick={() => setMobile(!mobile)}
-            >
-              <Menu size={20} aria-hidden="true" />
-            </button>
-            <span>Workspace</span>
-            <span>/</span>
-            <strong>{sectionLabel}</strong>
-          </div>
-          <div className="header-right">
-            <CommandSearch />
-            <span className="updated">
-              Server Time ·{" "}
-              {context.data
-                ? dateTime(context.data[0].server_time)
-                : "Connecting…"}{" "}
-              IST
-            </span>
-            <BackendHealth />
-            <AlertsPopover
-              alerts={alerts.data?.[0] ?? null}
-              loading={alerts.loading}
-              error={alerts.error}
-              onRefresh={actions.refresh}
-            />
-            <AccountMenu
-              user={currentUser}
-              roles={context.data?.[0].roles}
-              onSignOut={() => {
-                clearAdminSession();
-                dispatch(setSignedIn(false));
-                dispatch(setMobileNavigationOpen(false));
-                setDialog(null);
-                notify("Signed out.");
-              }}
-            />
-          </div>
-        </header>
-        <main>
-          <div className="page-heading">
-            <div>
-              <h1>
-                {verificationDriverId ? "Rider verification" : sectionLabel}
-              </h1>
-              <p>
-                {verificationDriverId
-                  ? "Review documents and onboarding details."
-                  : descriptions[section]}
-              </p>
-            </div>
-            {!verificationDriverId && (
-              <PeriodControl
-                period={period}
-                periods={periods}
-                onChange={(value) => dispatch(setReportingPeriod(value))}
-              />
-            )}
-          </div>
-          {context.error && (
-            <div className="notice" role="alert">
-              Backend unavailable: {context.error}
-              <button
-                className="text-button"
-                onClick={actions.refresh}
-                style={{ marginLeft: "12px" }}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-          <motion.div key={section} initial={{ y: 3 }} animate={{ y: 0 }}>
-            {screen}
-          </motion.div>
-          <footer>
-            <span>
-              Bengaluru · INR ·{" "}
-              {context.data
-                ? `Live · ${dateTime(context.data[0].server_time)} IST`
-                : "Connecting to backend…"}
-            </span>
-            <span>ryno / built for the last mile</span>
-          </footer>
-        </main>
-      </div>
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={17} aria-hidden="true" />
-          {toast}
+    <WorkspaceProvider
+      data={workspaceData}
+      loading={context.loading}
+      error={context.error}
+      selectedMarketId={selectedMarketId}
+      setMarketId={(id) => dispatch(setSelectedMarketId(id))}
+    >
+      <div className="workspace">
+        {mobile && (
           <button
-            aria-label="Dismiss notification"
-            onClick={() => setToast("")}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+            className="mobile-scrim"
+            aria-label="Close navigation"
+            onClick={() => setMobile(false)}
+          />
+        )}
+        <Sidebar {...{ mobile, setMobile, section }} />
+        <div className="main-shell">
+          <header>
+            <div className="breadcrumb">
+              <button
+                className="mobile-toggle"
+                aria-label="Toggle navigation"
+                aria-expanded={mobile}
+                onClick={() => setMobile(!mobile)}
+              >
+                <Menu size={20} aria-hidden="true" />
+              </button>
+              <span>Workspace</span>
+              <span>/</span>
+              <strong>{sectionLabel}</strong>
+            </div>
+            <div className="header-right">
+              <MarketSwitcher />
+              <CommandSearch />
+              <span className="updated">
+                Server ·{" "}
+                {workspaceData
+                  ? dateTime(workspaceData.server_time, marketTz)
+                  : "Connecting…"}
+              </span>
+              <BackendHealth />
+              {canAlerts && (
+                <AlertsPopover
+                  alerts={alerts.data?.[0] ?? null}
+                  loading={alerts.loading}
+                  error={alerts.error}
+                  onRefresh={actions.refresh}
+                />
+              )}
+              <AccountMenu
+                user={currentUser}
+                roles={workspaceData?.roles}
+                onChangePassword={() => openChangePasswordDialog(actions)}
+                onSignOut={async (allSessions = false) => {
+                  await logoutAdmin(allSessions);
+                  dispatch(setSignedIn(false));
+                  dispatch(setMobileNavigationOpen(false));
+                  setDialog(null);
+                  notify(
+                    allSessions ? "Signed out of all devices." : "Signed out.",
+                  );
+                }}
+              />
+            </div>
+          </header>
+          <main>
+            <div className="page-heading">
+              <div>
+                <h1>
+                  {verificationDriverId ? "Rider verification" : sectionLabel}
+                </h1>
+                <p>
+                  {verificationDriverId
+                    ? "Review documents, Easebuzz KYC lookups and onboarding details."
+                    : descriptions[section]}
+                </p>
+              </div>
+              {showPeriodControl && (
+                <PeriodControl
+                  period={period}
+                  periods={periods}
+                  onChange={(value) => dispatch(setReportingPeriod(value))}
+                />
+              )}
+            </div>
+            {context.error && (
+              <div className="notice" role="alert">
+                Backend unavailable: {context.error}
+                <button
+                  className="text-button"
+                  onClick={actions.refresh}
+                  style={{ marginLeft: "12px" }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <motion.div key={section} initial={{ y: 3 }} animate={{ y: 0 }}>
+              {screen}
+            </motion.div>
+            <footer>
+              <span>
+                {activeMarket
+                  ? `${activeMarket.name} · ${activeMarket.currency}`
+                  : "All markets · INR"}{" "}
+                ·{" "}
+                {workspaceData
+                  ? `Live · ${dateTime(workspaceData.server_time, marketTz)}`
+                  : "Connecting to backend…"}
+              </span>
+              <span>ryno / built for the last mile</span>
+            </footer>
+          </main>
         </div>
-      )}
-      {dialog && (
-        <Modal key={dialog.id} value={dialog} onClose={() => setDialog(null)} />
-      )}
-    </div>
+        {toast && (
+          <div className="toast" role="status">
+            <Check size={17} aria-hidden="true" />
+            {toast}
+            <button
+              aria-label="Dismiss notification"
+              onClick={() => setToast("")}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {dialog && (
+          <Modal
+            key={dialog.id}
+            value={dialog}
+            onClose={() => setDialog(null)}
+          />
+        )}
+      </div>
+    </WorkspaceProvider>
   );
 }
 

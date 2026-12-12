@@ -6,3 +6,4 @@ export * from "@/lib/cms/format";
 export * from "@/lib/cms/types";
 export * from "@/lib/cms/use-api";
 export * from "@/lib/cms/use-each";
+export * from "@/lib/cms/workspace-context";

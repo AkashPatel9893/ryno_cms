@@ -1,6 +1,138 @@
 import type { ReactNode } from "react";
 
 export type Row = { id: string; [key: string]: unknown };
+
+/** All 23 backend RBAC permission codes (`backend/app/modules/auth/rbac.py`). */
+export type PermCode =
+  | "kyc.review"
+  | "drivers.manage"
+  | "vehicles.manage"
+  | "orders.manage"
+  | "dispatch.manage"
+  | "payments.read"
+  | "payments.refund"
+  | "payments.manage"
+  | "pricing.manage"
+  | "support.manage"
+  | "audit.read"
+  | "payouts.manage"
+  | "alerts.manage"
+  | "workspace.read"
+  | "analytics.read"
+  | "customers.manage"
+  | "partners.manage"
+  | "reports.read"
+  | "data.import"
+  | "data.export"
+  | "marketing.manage"
+  | "safety.manage"
+  | "staff.manage";
+
+export type AuthUser = {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  user_type?: string;
+  account_status?: string;
+  [key: string]: unknown;
+};
+
+export type WorkspaceMarket = {
+  id: string;
+  code: string;
+  name: string;
+  state: string;
+  timezone: string;
+  currency: string;
+  is_active: boolean;
+  country_code?: string;
+};
+
+export type WorkspaceContext = {
+  user: AuthUser;
+  roles: string[];
+  permissions: PermCode[];
+  markets: WorkspaceMarket[];
+  selected_market_id: string | null;
+  server_time: string;
+};
+
+export type OpsAlert = {
+  id: string;
+  alert_type: string;
+  severity: "CRITICAL" | "WARNING" | "INFO" | string;
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | string;
+  title: string;
+  details: Record<string, string> | null;
+  related_entity_type: string | null;
+  related_entity_id: string | null;
+  occurrence_count: number;
+  created_at: string;
+  last_seen_at: string | null;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  resolution_note: string | null;
+};
+
+export type OpsAlertList = {
+  items: OpsAlert[];
+  next_cursor: string | null;
+};
+
+export type AdminActionEntry = {
+  id: string;
+  admin_user_id: string;
+  admin_name?: string | null;
+  action_type: string;
+  entity_type: string;
+  entity_id: string;
+  reason: string | null;
+  before_state: Record<string, unknown> | null;
+  after_state: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export type AuditEntry = {
+  id: string;
+  actor_user_id: string | null;
+  actor_type: string | null;
+  actor_name?: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  correlation_id: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export type PaymentMethodsAdmin = {
+  upi_intent: boolean;
+  upi_collect: boolean;
+  netbanking: boolean;
+  wallet: boolean;
+  card: boolean;
+  version: number;
+  updated_at: string | null;
+  env_enabled: Record<string, boolean>;
+  effective: Record<string, boolean>;
+};
+
+export type PaymentOptionAdmin = {
+  id: string;
+  provider: string;
+  kind: "NETBANKING" | "WALLET" | string;
+  code: string;
+  label: string;
+  popular: boolean;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Order = {
   id: string;
   order_number: string;
@@ -63,9 +195,10 @@ export type Point = {
   comparison_amount: string | null;
 };
 export type Dashboard = {
-  gross_fare_revenue: string;
+  gross_fare_revenue: string | null;
+  revenue_change_percent?: number | null;
   today_date: string;
-  today_gross_fare_revenue: string;
+  today_gross_fare_revenue: string | null;
   bookings_count: number;
   today_bookings_count: number;
   counts_by_group: Record<string, number>;
@@ -91,6 +224,9 @@ export type FormField = {
   value?: string;
   min?: string;
   max?: string;
+  step?: string;
+  placeholder?: string;
+  disabled?: boolean;
   /** File inputs only: accepted MIME types, e.g. "image/png,image/jpeg". */
   accept?: string;
 };
@@ -100,7 +236,11 @@ export type Dialog = {
   fields?: FormField[];
   submit?: (data: FormData) => Promise<void>;
   submitLabel?: string;
-  secondary?: { label: string; run: (data: FormData) => Promise<void> };
+  secondary?: {
+    label: string;
+    notice?: string;
+    run: (data: FormData) => Promise<void>;
+  };
 };
 export type Actions = {
   notify: (message: string) => void;

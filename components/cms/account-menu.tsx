@@ -2,22 +2,25 @@
 
 import { motion } from "motion/react";
 
-import { ChevronDown, LogOut } from "lucide-react";
+import { ChevronDown, KeyRound, LogOut, Smartphone } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { ThemeOptions } from "@/components/cms/theme-options";
-import type { Row } from "@/lib/cms/types";
+import { displayNameOf, type AuthUser } from "@/lib/cms/client";
 
 type AccountMenuProps = {
-  user?: Row;
+  user?: AuthUser | null;
   roles?: string[];
-  onSignOut: () => void;
+  onChangePassword: () => void;
+  onSignOut: (allSessions?: boolean) => void;
 };
 
-export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
-  const name =
-    typeof user?.name === "string" && user.name.trim()
-      ? user.name
-      : "Admin account";
+export function AccountMenu({
+  user,
+  roles,
+  onChangePassword,
+  onSignOut,
+}: AccountMenuProps) {
+  const name = displayNameOf(user);
   const role = roles?.[0];
   const roleLabel =
     role === "ADMIN_SUPER"
@@ -29,7 +32,7 @@ export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
             .replace(/^./, (letter) => letter.toUpperCase())
         : "Administrator";
   const initials = name
-    .split(/\s+/)
+    .split(/[\s._-]+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((part) => part[0])
@@ -50,7 +53,7 @@ export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)]"
             aria-hidden="true"
           >
-            {initials}
+            {initials || "AD"}
           </span>
           <span className="hidden min-w-0 max-w-32 flex-col gap-0.5 min-[900px]:flex">
             <span className="truncate text-xs font-semibold leading-tight">
@@ -81,7 +84,7 @@ export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
           >
             <DropdownMenu.Label className="account-menu-heading">
               <span className="account-menu-avatar" aria-hidden="true">
-                {initials}
+                {initials || "AD"}
               </span>
               <span className="account-menu-identity">
                 <strong>{name}</strong>
@@ -106,9 +109,7 @@ export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
                   <div>
                     <span>Role{roles.length === 1 ? "" : "s"}</span>
                     <strong>
-                      {roles
-                        .map((role) => role.replaceAll("_", " "))
-                        .join(", ")}
+                      {roles.map((r) => r.replaceAll("_", " ")).join(", ")}
                     </strong>
                   </div>
                 )}
@@ -117,11 +118,25 @@ export function AccountMenu({ user, roles, onSignOut }: AccountMenuProps) {
             <ThemeOptions />
             <DropdownMenu.Separator className="account-menu-separator" />
             <DropdownMenu.Item
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-[var(--ink)] outline-none hover:bg-[var(--surface-hover)]"
+              onSelect={onChangePassword}
+            >
+              <KeyRound size={15} strokeWidth={1.8} aria-hidden="true" />
+              Change password
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
               className="account-menu-signout"
-              onSelect={onSignOut}
+              onSelect={() => onSignOut(false)}
             >
               <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
               Sign out
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-red-700 outline-none hover:bg-red-500/10 dark:text-red-300"
+              onSelect={() => onSignOut(true)}
+            >
+              <Smartphone size={15} strokeWidth={1.8} aria-hidden="true" />
+              Sign out all devices
             </DropdownMenu.Item>
           </motion.div>
         </DropdownMenu.Content>

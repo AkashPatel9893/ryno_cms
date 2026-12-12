@@ -1,15 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import { AlertTriangle, CheckCircle2, Eye, History } from "lucide-react";
 import {
   api,
   dateTime,
   label,
   post,
   useApi,
+  useWorkspace,
   type Actions,
+  type AdminActionEntry,
 } from "@/lib/cms/client";
 import { RequestError } from "@/lib/cms/error";
+import { JsonDiffView } from "@/components/cms/json-diff";
 import {
   Badge,
   Button,
@@ -19,6 +23,19 @@ import {
   TextButton,
 } from "@/components/cms/ui";
 import { documentGroups } from "./document-groups";
+import {
+  DigiLockerEvidenceCard,
+  ImageLightbox,
+  KycLookupEvidenceCard,
+  SignedUrlExpiryBar,
+  VerificationSourceBadge,
+  browserUrl,
+  formatIstDate,
+  formatReason,
+  type DigiLockerEvidence,
+  type KycLookupEvidence,
+  type LightboxImage,
+} from "./kyc-evidence";
 
 export type Verification = {
   verification_id: string;
@@ -28,6 +45,7 @@ export type Verification = {
   status: string;
   requested_at: string;
 };
+
 export type PendingDriver = {
   driver_id: string;
   driver_number: string;
@@ -39,14 +57,20 @@ export type PendingDriver = {
   documents_uploaded?: number;
   documents_required?: number;
 };
+
 export type Document = {
   id: string;
   document_type: string;
   /** Set on vehicle documents. */
   vehicle_id?: string;
   identifier_masked: string | null;
+  name_on_document?: string | null;
+  issue_date?: string | null;
   expiry_date: string | null;
   verification_status: string;
+  verification_source?:
+    "DIGILOCKER" | "PROVIDER" | "MANUAL_ADMIN" | string | null;
+  verified_at?: string | null;
   rejection_reason: string | null;
   has_front?: boolean;
   has_back?: boolean;
@@ -54,18 +78,45 @@ export type Document = {
   front_url?: string | null;
   back_url?: string | null;
   urls_expire_at?: string | null;
+  /** PR #31 Easebuzz KYC evidence envelopes. */
+  digilocker?: DigiLockerEvidence | null;
+  dl_lookup?: KycLookupEvidence | null;
+  rc_lookup?: KycLookupEvidence | null;
 };
-type Bank = {
+
+export type Bank = {
   id: string;
   holder_name: string;
   account_number_last4: string;
+  ifsc?: string | null;
+  bank_name?: string | null;
   verification_status: string;
+  is_primary?: boolean;
+  verified_at?: string | null;
 };
-type Vehicle = {
+
+export type OwnerAuthorization = {
+  id: string;
+  status: string;
+  noc_uploaded: boolean;
+  owner_otp_verified: boolean;
+  owner_phone_masked: string;
+  valid_from: string;
+  valid_until: string | null;
+};
+
+export type RejectedVehicleDocument = {
+  document_type: string;
+  verification_status: string;
+  rejection_reason: string | null;
+};
+
+export type Vehicle = {
   id: string;
   /** Needed to approve the assignment; the vehicle id is not accepted there. */
   assignment_id?: string | null;
   registration_number: string;
+  vehicle_type_code?: string;
   /** Null until filled: the apps no longer ask for them (Ryno fills them from the RC). */
   make: string | null;
   model: string | null;
@@ -73,10 +124,79 @@ type Vehicle = {
   /** make / model / fuel_type still unknown; information only, never blocks approval. */
   missing_details?: string[];
   status: string;
+  relationship_type?: string;
   assignment_status: string;
+  verification_status?: string;
+  rejected_documents?: RejectedVehicleDocument[];
+  fleet?: { fleet_id: string; company_name: string } | null;
+  owner_authorization?: OwnerAuthorization | null;
+};
+
+export type DriverReview = {
+  driver_id?: string;
+  driver_number: string;
+  onboarding_status: string;
+  account_status: string;
+  documents: Document[];
+  vehicle_documents: Document[];
+  bank_accounts: Bank[];
+  vehicles: Vehicle[];
+  eligibility: {
+    online_allowed: boolean;
+    reasons: string[];
+    vehicle_id?: string | null;
+    warnings?: string[];
+  };
 };
 
 const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "ELECTRIC", "LPG", "HYBRID"];
+
+/** Exact backend allowlist of document types that support expiry date entry/correction. */
+const EXPIRY_TYPES = new Set([
+  "DRIVING_LICENCE",
+  "INSURANCE",
+  "PUC",
+  "FITNESS",
+  "STATE_PERMIT",
+  "NATIONAL_PERMIT",
+  "RC",
+]);
+
+const REJECTION_REASON_OPTIONS = [
+  { value: "BLURRY_IMAGE", label: "Blurry / unclear image" },
+  { value: "NAME_MISMATCH", label: "Name mismatch" },
+  { value: "EXPIRED_DOCUMENT", label: "Expired document" },
+  { value: "WRONG_DOCUMENT", label: "Wrong document uploaded" },
+  { value: "UNREADABLE", label: "Unreadable / cut off" },
+  { value: "INCOMPLETE_DOCUMENT", label: "Incomplete document" },
+  { value: "FRAUD_SUSPECTED", label: "Fraud / tampering suspected" },
+  { value: "OTHER", label: "Other (explain in note)" },
+];
+
+const STATUS_TONE: Record<string, string> = {
+  VERIFIED: "good",
+  APPROVED: "good",
+  ACTIVE: "good",
+  VALID: "good",
+  PENDING: "wait",
+  MANUAL_REVIEW: "wait",
+  PROCESSING: "wait",
+  INCOMPLETE: "wait",
+  PROVIDER_UNAVAILABLE: "wait",
+  FAILED: "bad",
+  REJECTED: "bad",
+  RESUBMISSION_REQUIRED: "bad",
+  RESUBMIT_REQUIRED: "bad",
+  EXPIRED: "bad",
+  MISMATCH: "bad",
+  INVALID_INPUT: "bad",
+  DOCUMENT_NOT_FOUND: "bad",
+};
+
+function statusPillClass(status: string | null | undefined): string {
+  if (!status) return "order-pill";
+  return "order-pill " + (STATUS_TONE[status.toUpperCase()] ?? "wait");
+}
 
 /** Fills or corrects make, model and fuel type from the RC; only changed fields are sent. */
 function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
@@ -84,9 +204,9 @@ function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
     title: `Vehicle details · ${vehicle.registration_number}`,
     body: (
       <p className="muted">
-        Copy them from the RC. Drivers no longer type them, so a vehicle
-        can&apos;t be approved or go online until they are filled. The fuel
-        decides whether PUC is required (not for electric).
+        Copy or correct make, model and fuel type from the RC. Missing details
+        are informational only and never block approval or going online. Fuel
+        type decides whether PUC is required (not required for electric).
       </p>
     ),
     fields: [
@@ -128,47 +248,119 @@ function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
     },
   });
 }
-export type DriverReview = {
-  driver_number: string;
-  onboarding_status: string;
-  account_status: string;
-  documents: Document[];
-  vehicle_documents: Document[];
-  bank_accounts: Bank[];
-  vehicles: Vehicle[];
-  eligibility: { online_allowed: boolean; reasons: string[] };
-};
 
-/** Only web links open in a browser; storage-internal schemes such as local:// do not. */
-function browserUrl(url: string | null | undefined): string | null {
-  return url && /^https?:\/\//i.test(url) ? url : null;
+/**
+ * Renders clickable Front / Back / DigiLocker Photo buttons that open an in-app zoomable lightbox.
+ */
+export function DocumentImages({
+  doc,
+  onRefresh,
+  onOpenLightbox,
+}: {
+  doc: Document;
+  onRefresh?: () => void;
+  onOpenLightbox?: (images: LightboxImage[], initialIndex: number) => void;
+}) {
+  const [localLightbox, setLocalLightbox] = useState<{
+    images: LightboxImage[];
+    index: number;
+  } | null>(null);
+
+  const frontUrl = browserUrl(doc.front_url);
+  const backUrl = browserUrl(doc.back_url);
+  const digilockerPhotoUrl = browserUrl(doc.digilocker?.photo_url);
+
+  const entries: {
+    key: string;
+    name: string;
+    url: string | null;
+    uploaded: boolean;
+    expiresAt?: string | null;
+  }[] = [
+    {
+      key: "front",
+      name: "Front",
+      url: frontUrl,
+      uploaded: Boolean(doc.has_front || frontUrl),
+      expiresAt: doc.urls_expire_at,
+    },
+    {
+      key: "back",
+      name: "Back",
+      url: backUrl,
+      uploaded: Boolean(doc.has_back || backUrl),
+      expiresAt: doc.urls_expire_at,
+    },
+    ...(digilockerPhotoUrl
+      ? [
+          {
+            key: "digilocker",
+            name: "DigiLocker Photo",
+            url: digilockerPhotoUrl,
+            uploaded: true,
+            expiresAt: doc.digilocker?.photo_url_expires_at,
+          },
+        ]
+      : []),
+  ].filter((entry) => entry.url || entry.uploaded);
+
+  if (entries.length === 0) return <>—</>;
+
+  const viewableImages: LightboxImage[] = entries
+    .filter((e): e is typeof e & { url: string } => Boolean(e.url))
+    .map((e) => ({
+      label: `${label(doc.document_type)} · ${e.name}`,
+      url: e.url,
+      expiresAt: e.expiresAt,
+    }));
+
+  const openAt = (url: string) => {
+    const idx = Math.max(
+      0,
+      viewableImages.findIndex((img) => img.url === url),
+    );
+    if (onOpenLightbox) {
+      onOpenLightbox(viewableImages, idx);
+    } else {
+      setLocalLightbox({ images: viewableImages, index: idx });
+    }
+  };
+
+  return (
+    <>
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        {entries.map((entry) =>
+          entry.url ? (
+            <button
+              key={entry.key}
+              type="button"
+              className="text-button inline-flex items-center gap-1 !text-xs"
+              onClick={() => openAt(entry.url!)}
+            >
+              <Eye size={12} aria-hidden="true" />
+              {entry.name}
+            </button>
+          ) : (
+            <span key={entry.key} className="muted text-xs">
+              {entry.name} unavailable
+            </span>
+          ),
+        )}
+      </span>
+      {localLightbox && (
+        <ImageLightbox
+          images={localLightbox.images}
+          initialIndex={localLightbox.index}
+          onClose={() => setLocalLightbox(null)}
+          onRefresh={onRefresh}
+        />
+      )}
+    </>
+  );
 }
 
-export function DocumentImages({ doc }: { doc: Document }) {
-  const links = [
-    { name: "Front", url: browserUrl(doc.front_url), uploaded: doc.has_front },
-    { name: "Back", url: browserUrl(doc.back_url), uploaded: doc.has_back },
-  ].filter((link) => link.url || link.uploaded);
-  if (links.length === 0) return <>—</>;
-  return (
-    <span>
-      {links.map((link, index) =>
-        link.url ? (
-          <span key={link.name}>
-            {index > 0 ? " · " : null}
-            <a href={link.url} target="_blank" rel="noopener noreferrer">
-              {link.name}
-            </a>
-          </span>
-        ) : (
-          <span key={link.name} className="muted">
-            {index > 0 ? " · " : null}
-            {link.name} unavailable
-          </span>
-        ),
-      )}
-    </span>
-  );
+export function hasExpiry(item: Verification): boolean {
+  return EXPIRY_TYPES.has(item.verification_type.toUpperCase());
 }
 
 export function reviewDecision(
@@ -179,6 +371,7 @@ export function reviewDecision(
   onDecided?: (verificationId: string) => void,
 ) {
   const approve = decision === "approve";
+  const showExpiry = approve && hasExpiry(item);
   const title =
     decision === "approve"
       ? "Approve verification"
@@ -188,25 +381,43 @@ export function reviewDecision(
   actions.dialog({
     title,
     body: (
-      <p>
-        Decision for {label(item.verification_type)} · {label(item.subject)}{" "}
-        {item.subject_id}. Document images are not available in this panel;
-        review the evidence separately before deciding.
+      <p className="muted">
+        Decision for <strong>{label(item.verification_type)}</strong> ·{" "}
+        {label(item.subject)} ({item.subject_id.slice(0, 8)}). Review the
+        uploaded document images and Easebuzz KYC evidence before submitting.
       </p>
     ),
-    // Approving needs no reason; the backend still wants a code, so it gets "VERIFIED".
+    // Approving auto-sends "VERIFIED"; reject/resubmit uses preset reason_code + custom note.
     fields: [
       ...(approve
         ? []
         : [
             {
               name: "reason_code",
-              label: "Reason code (at least 2 characters)",
+              label: "Reason",
               required: true,
+              value: REJECTION_REASON_OPTIONS[0].value,
+              options: REJECTION_REASON_OPTIONS,
             },
           ]),
-      { name: "note", label: "Review note" },
-      { name: "expiry_date", label: "Expiry date (optional)", type: "date" },
+      {
+        name: "note",
+        label: approve
+          ? "Review note (optional)"
+          : "Custom note (optional; required if Other)",
+        placeholder: approve
+          ? "Optional audit note"
+          : "Explain what the driver should fix or why it was rejected",
+      },
+      ...(showExpiry
+        ? [
+            {
+              name: "expiry_date",
+              label: "Expiry date (optional)",
+              type: "date",
+            },
+          ]
+        : []),
     ],
     submitLabel: title,
     submit: async (form) => {
@@ -214,9 +425,14 @@ export function reviewDecision(
         ? "VERIFIED"
         : String(form.get("reason_code") || "").trim();
       if (reason.length < 2 || reason.length > 64)
-        throw new Error("Enter a reason code of 2 to 64 characters.");
+        throw new Error("Select a valid reason code.");
       const note = String(form.get("note") || "").trim();
-      const expiry = String(form.get("expiry_date") || "");
+      if (!approve && reason === "OTHER" && note.length < 3) {
+        throw new Error(
+          "Add a short note (at least 3 characters) when selecting Other.",
+        );
+      }
+      const expiry = showExpiry ? String(form.get("expiry_date") || "") : "";
       await post(`/admin/verifications/${item.verification_id}/${decision}`, {
         reason_code: reason,
         ...(note ? { note } : {}),
@@ -227,15 +443,6 @@ export function reviewDecision(
       actions.notify("Verification decision saved.");
     },
   });
-}
-
-/** Document types with no expiry date; the backend refuses a correction for them. */
-const NO_EXPIRY = ["PAN", "AADHAAR", "SELFIE", "RC", "BANK_ACCOUNT", "BANK"];
-
-export function hasExpiry(item: Verification) {
-  return !NO_EXPIRY.some((t) =>
-    item.verification_type.toUpperCase().includes(t),
-  );
 }
 
 /** Corrects a misread expiry date on a pending document, before approving or rejecting it. */
@@ -255,7 +462,11 @@ export function correctExpiry(actions: Actions, item: Verification) {
         type: "date",
         required: true,
       },
-      { name: "reason", label: "Reason", required: true },
+      {
+        name: "reason",
+        label: "Reason (at least 3 characters)",
+        required: true,
+      },
     ],
     submitLabel: "Save date",
     submit: async (form) => {
@@ -278,33 +489,14 @@ export function correctExpiry(actions: Actions, item: Verification) {
 /** Turns a backend error's `details` into short readable lines, whatever shape it has. */
 function blockingChecks(details: unknown): string[] {
   const lines: string[] = [];
-  const readable = (text: string) =>
-    text.replace(/[_:]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
   const walk = (value: unknown) => {
-    if (typeof value === "string") lines.push(readable(value));
+    if (typeof value === "string") lines.push(formatReason(value));
     else if (Array.isArray(value)) value.forEach(walk);
     else if (value && typeof value === "object")
       Object.values(value as Record<string, unknown>).forEach(walk);
   };
   walk(details);
   return Array.from(new Set(lines.filter(Boolean)));
-}
-
-/** What the admin should do next, from the backend's reason codes. */
-function nextStepHint(details: unknown): string {
-  const raw = JSON.stringify(details ?? "");
-  const hints: string[] = [];
-  // The driver app registers the vehicle without make, model and fuel; only an admin can fill them.
-  if (raw.includes("VEHICLE_DETAILS_MISSING"))
-    hints.push(
-      "Fill the vehicle's make, model and fuel type with “Fill details” under Vehicles",
-    );
-  const otherReasons = blockingChecks(details).filter(
-    (line) => line !== "vehicle details missing",
-  );
-  if (otherReasons.length > 0 || hints.length === 0)
-    hints.push("Decide the pending documents");
-  return `${hints.join(", then ")} first.`;
 }
 
 export function onboardingDecision(
@@ -346,7 +538,7 @@ export function onboardingDecision(
         );
         if (blockers.length === 0) throw error;
         throw new Error(
-          `${error instanceof Error ? error.message : "Request failed"}: ${blockers.join("; ")}. ${nextStepHint(error instanceof RequestError ? error.details : null)}`,
+          `${error instanceof Error ? error.message : "Request failed"}: ${blockers.join("; ")}. Resolve the pending documents or checks first.`,
         );
       }
       actions.refresh();
@@ -368,8 +560,10 @@ export function suspendDriverDialog(
     title: `Suspend Driver ${driverName}`,
     body: (
       <p className="muted">
-        Suspending will force the driver offline and block new order offers
-        until reinstated.
+        Suspending forces the driver offline and blocks new order offers until
+        reinstated or until the end timestamp passes. For{" "}
+        <strong>Temporary</strong> suspensions, set an optional end date and
+        time below.
       </p>
     ),
     fields: [
@@ -379,9 +573,14 @@ export function suspendDriverDialog(
         required: true,
         options: [
           { value: "COMPLIANCE", label: "Compliance (document/KYC issue)" },
-          { value: "TEMPORARY", label: "Temporary suspension" },
+          { value: "TEMPORARY", label: "Temporary suspension (set ends at)" },
           { value: "INDEFINITE", label: "Indefinite suspension" },
         ],
+      },
+      {
+        name: "ends_at",
+        label: "Ends at (optional — recommended for Temporary suspension)",
+        type: "datetime-local",
       },
       {
         name: "reason",
@@ -395,11 +594,21 @@ export function suspendDriverDialog(
       const suspensionType = String(
         form.get("suspension_type") || "COMPLIANCE",
       );
+      const endsAtRaw = String(form.get("ends_at") || "").trim();
       if (reason.length < 3)
         throw new Error("Enter a reason of at least 3 characters.");
+      let endsAtIso: string | undefined;
+      if (endsAtRaw) {
+        const parsed = new Date(endsAtRaw);
+        if (Number.isNaN(parsed.getTime())) {
+          throw new Error("Enter a valid end date and time.");
+        }
+        endsAtIso = parsed.toISOString();
+      }
       await post(`/admin/drivers/${driverId}/suspend`, {
         reason,
         suspension_type: suspensionType,
+        ...(endsAtIso ? { ends_at: endsAtIso } : {}),
       });
       actions.refresh();
       actions.notify(`Driver ${driverName} suspended.`);
@@ -446,7 +655,7 @@ function approveAssignmentDialog(actions: Actions, assignmentId: string) {
     fields: [
       {
         name: "reason",
-        label: "Approval reason",
+        label: "Approval reason (at least 3 characters)",
         required: true,
         value: "Vehicle assignment verified by CMS admin",
       },
@@ -454,13 +663,107 @@ function approveAssignmentDialog(actions: Actions, assignmentId: string) {
     submitLabel: "Approve assignment",
     submit: async (form) => {
       const reason = String(form.get("reason") || "").trim();
-      await post(`/admin/assignments/${assignmentId}/approve`, {
-        reason: reason || "Approved by CMS admin",
-      });
+      if (reason.length < 3)
+        throw new Error("Enter a reason of at least 3 characters.");
+      await post(`/admin/assignments/${assignmentId}/approve`, { reason });
       actions.refresh();
       actions.notify("Vehicle assignment approved.");
     },
   });
+}
+
+function earliestSignedUrlExpiry(review: DriverReview): string | null {
+  const candidates: string[] = [];
+  for (const doc of [...review.documents, ...review.vehicle_documents]) {
+    if (doc.urls_expire_at) candidates.push(doc.urls_expire_at);
+    if (doc.digilocker?.photo_url_expires_at) {
+      candidates.push(doc.digilocker.photo_url_expires_at);
+    }
+  }
+  if (!candidates.length) return null;
+  return candidates.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+function DriverAuditHistory({
+  driverId,
+  actions,
+}: {
+  driverId: string;
+  actions: Actions;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const audit = useApi<[AdminActionEntry[]]>([
+    `/admin/admin-actions?entity_type=driver&entity_id=${encodeURIComponent(driverId)}`,
+  ]);
+
+  const entries = audit.data?.[0];
+
+  return (
+    <section className="mt-6 space-y-3">
+      <div className="flex items-center gap-2">
+        <History size={16} aria-hidden="true" className="text-[var(--muted)]" />
+        <h3 className="!m-0">Driver audit history</h3>
+      </div>
+      {!entries ? (
+        <LoadState error={audit.error} retry={actions.refresh} />
+      ) : entries.length === 0 ? (
+        <p className="muted text-sm">
+          No admin actions recorded for this driver yet.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {[...entries].reverse().map((entry) => {
+            const hasDiff =
+              (entry.before_state &&
+                Object.keys(entry.before_state).length > 0) ||
+              (entry.after_state && Object.keys(entry.after_state).length > 0);
+            const open = expandedId === entry.id;
+            return (
+              <div
+                key={entry.id}
+                className="rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="order-pill">
+                      {label(entry.action_type)}
+                    </span>
+                    <span className="text-xs font-medium text-[var(--ink)]">
+                      {entry.admin_name ||
+                        `Admin ${entry.admin_user_id.slice(0, 8)}`}
+                    </span>
+                    <span className="text-xs text-[var(--muted)]">
+                      {dateTime(entry.created_at)}
+                    </span>
+                  </div>
+                  {hasDiff && (
+                    <TextButton
+                      onClick={() => setExpandedId(open ? null : entry.id)}
+                    >
+                      {open ? "Hide state diff" : "View state diff"}
+                    </TextButton>
+                  )}
+                </div>
+                {entry.reason && (
+                  <p className="mt-1.5 text-xs text-[var(--muted)]">
+                    Reason: {entry.reason}
+                  </p>
+                )}
+                {open && hasDiff && (
+                  <div className="mt-2.5">
+                    <JsonDiffView
+                      before={entry.before_state}
+                      after={entry.after_state}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function DriverReviewPanel({
@@ -474,15 +777,28 @@ export function DriverReviewPanel({
   actions: Actions;
   onClose: () => void;
 }) {
+  const { loaded, can } = useWorkspace();
+  const canManageDrivers = loaded && can("drivers.manage");
+  const canReadAudit = loaded && can("audit.read");
+
   const state = useApi<[DriverReview, Verification[]]>([
     `/admin/drivers/${encodeURIComponent(driverId)}/verification`,
     "/admin/verifications/pending",
   ]);
   const [doneIds, setDoneIds] = useState<string[]>([]);
+  const [lightbox, setLightbox] = useState<{
+    images: LightboxImage[];
+    index: number;
+  } | null>(null);
+
   const onDecided = (id: string) => setDoneIds((ids) => [...ids, id]);
+
   if (!state.data)
     return <LoadState error={state.error} retry={actions.refresh} />;
+
   const [review, queue] = state.data;
+  const resolvedName = driverName.trim() || review.driver_number;
+
   // Assigned vehicles, plus a fleet owner's vehicles that have no driver yet (known from their documents).
   const vehicleIds = new Set([
     ...review.vehicles.map((vehicle) => vehicle.id),
@@ -503,23 +819,36 @@ export function DriverReviewPanel({
   // An approved or rejected application has no further onboarding decision.
   const decided = ["APPROVED", "REJECTED"].includes(review.onboarding_status);
   const groups = documentGroups(review);
+  const earliestExpiry = earliestSignedUrlExpiry(review);
+
+  // Locate driver's uploaded SELFIE for side-by-side comparison with DigiLocker Aadhaar photo.
+  const selfieDoc = review.documents.find(
+    (d) => d.document_type === "SELFIE" && browserUrl(d.front_url),
+  );
+
+  const openLightbox = (images: LightboxImage[], initialIndex = 0) => {
+    setLightbox({ images, index: initialIndex });
+  };
+
   return (
     <Panel
-      title={`Verification · ${driverName}`}
+      title={`Verification · ${resolvedName}`}
       sub={`${review.driver_number} · ${label(review.onboarding_status)} · ${label(review.account_status)}`}
       action={
-        <div className="flex items-center gap-2">
-          {review.account_status === "ACTIVE" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageDrivers && review.account_status === "ACTIVE" ? (
             <Button
-              onClick={() => suspendDriverDialog(actions, driverId, driverName)}
+              onClick={() =>
+                suspendDriverDialog(actions, driverId, resolvedName)
+              }
             >
               Suspend driver
             </Button>
-          ) : review.account_status === "SUSPENDED" ? (
+          ) : canManageDrivers && review.account_status === "SUSPENDED" ? (
             <Button
               primary
               onClick={() =>
-                reinstateDriverDialog(actions, driverId, driverName)
+                reinstateDriverDialog(actions, driverId, resolvedName)
               }
             >
               Reinstate driver
@@ -529,64 +858,189 @@ export function DriverReviewPanel({
         </div>
       }
     >
-      <p className="muted">
-        Document images open in a new tab through short-lived links. Reopen the
-        review if a link has expired.
-      </p>
-      <h3>Documents</h3>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2">
+        <span className="text-xs text-[var(--muted)]">
+          Click any document image or Aadhaar photo to inspect in the zoomable
+          viewer.
+        </span>
+        <SignedUrlExpiryBar
+          expiresAt={earliestExpiry}
+          onRefresh={actions.refresh}
+        />
+      </div>
+
+      <h3>Documents &amp; Easebuzz KYC Evidence</h3>
       {groups.length === 0 && <p className="muted">No documents submitted.</p>}
-      {groups.map((group) => (
-        <section key={group.key} className="docs-group">
-          <h4>
-            {group.title}
-            {group.sub && <small> · {group.sub}</small>}
-          </h4>
-          <Table
-            heads={["Document", "Reference", "Expiry", "Images", "Status"]}
-            rows={group.documents.map((doc) => [
-              label(doc.document_type),
-              doc.identifier_masked || "—",
-              doc.expiry_date || "—",
-              <DocumentImages key={`${doc.id}-img`} doc={doc} />,
-              <Badge key={doc.id}>{label(doc.verification_status)}</Badge>,
-            ])}
-            empty="No documents submitted."
-          />
-        </section>
-      ))}
+      {groups.map((group) => {
+        const evidenceDocs = group.documents.filter(
+          (doc) => doc.digilocker || doc.dl_lookup || doc.rc_lookup,
+        );
+        return (
+          <section key={group.key} className="docs-group">
+            <h4>
+              {group.title}
+              {group.sub && <small> · {group.sub}</small>}
+            </h4>
+            <Table
+              heads={[
+                "Document",
+                "Reference & Name",
+                "Dates",
+                "Source",
+                "Images",
+                "Status",
+              ]}
+              rows={group.documents.map((doc) => [
+                <div key={`${doc.id}-type`}>
+                  <strong>{label(doc.document_type)}</strong>
+                </div>,
+                <div key={`${doc.id}-ref`} className="space-y-0.5">
+                  <div>{doc.identifier_masked || "—"}</div>
+                  {doc.name_on_document && (
+                    <small className="block text-[var(--muted)]">
+                      Name: {doc.name_on_document}
+                    </small>
+                  )}
+                </div>,
+                <div key={`${doc.id}-dates`} className="space-y-0.5 text-xs">
+                  <div>
+                    Exp:{" "}
+                    {doc.expiry_date ? formatIstDate(doc.expiry_date) : "—"}
+                  </div>
+                  {doc.issue_date && (
+                    <small className="block text-[var(--muted)]">
+                      Issued: {formatIstDate(doc.issue_date)}
+                    </small>
+                  )}
+                  {doc.verified_at && (
+                    <small className="block text-[var(--muted)]">
+                      Verified: {dateTime(doc.verified_at)}
+                    </small>
+                  )}
+                </div>,
+                <div key={`${doc.id}-src`}>
+                  {doc.verification_source ? (
+                    <VerificationSourceBadge source={doc.verification_source} />
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </div>,
+                <DocumentImages
+                  key={`${doc.id}-img`}
+                  doc={doc}
+                  onRefresh={actions.refresh}
+                  onOpenLightbox={openLightbox}
+                />,
+                <div key={doc.id} className="space-y-1">
+                  <span className={statusPillClass(doc.verification_status)}>
+                    {label(doc.verification_status)}
+                  </span>
+                  {doc.rejection_reason && (
+                    <small className="block text-red-600 dark:text-red-400">
+                      {label(doc.rejection_reason)}
+                    </small>
+                  )}
+                </div>,
+              ])}
+              empty="No documents submitted."
+            />
+
+            {evidenceDocs.map((doc) => (
+              <div key={`${doc.id}-evidence`} className="space-y-2">
+                {doc.digilocker && (
+                  <DigiLockerEvidenceCard
+                    evidence={doc.digilocker}
+                    driverName={resolvedName}
+                    selfieUrl={selfieDoc?.front_url}
+                    selfieExpiresAt={selfieDoc?.urls_expire_at}
+                    onOpenLightbox={openLightbox}
+                    onRefresh={actions.refresh}
+                  />
+                )}
+                {doc.dl_lookup && (
+                  <KycLookupEvidenceCard
+                    evidence={doc.dl_lookup}
+                    driverName={resolvedName}
+                  />
+                )}
+                {doc.rc_lookup && (
+                  <KycLookupEvidenceCard
+                    evidence={doc.rc_lookup}
+                    driverName={resolvedName}
+                  />
+                )}
+              </div>
+            ))}
+          </section>
+        );
+      })}
+
       <h3>Bank accounts</h3>
       <Table
-        heads={["Holder", "Account", "Status"]}
+        heads={["Holder", "Account", "Bank & IFSC", "Status"]}
         rows={review.bank_accounts.map((bank) => [
-          bank.holder_name,
+          <div
+            key={`${bank.id}-holder`}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <span>{bank.holder_name}</span>
+            {bank.is_primary && <Badge orange>Primary</Badge>}
+          </div>,
           `•• ${bank.account_number_last4}`,
-          <Badge key={bank.id}>{label(bank.verification_status)}</Badge>,
+          <div key={`${bank.id}-bank`} className="space-y-0.5">
+            <div>{bank.bank_name || "—"}</div>
+            {bank.ifsc && (
+              <small className="block font-mono text-[var(--muted)]">
+                {bank.ifsc}
+              </small>
+            )}
+          </div>,
+          <div key={bank.id} className="space-y-0.5">
+            <span className={statusPillClass(bank.verification_status)}>
+              {label(bank.verification_status)}
+            </span>
+            {bank.verified_at && (
+              <small className="block text-[var(--muted)]">
+                Verified {dateTime(bank.verified_at)}
+              </small>
+            )}
+          </div>,
         ])}
         empty="No bank account submitted."
       />
+
       <h3>Vehicles</h3>
       <Table
         heads={[
           "Vehicle",
-          "Registration",
-          "Vehicle status",
+          "Registration & Fleet",
+          "Compliance",
+          "Owner authorization",
           "Assignment",
           "Action",
         ]}
         rows={review.vehicles.map((vehicle) => [
-          <div key="details">
-            {[
-              vehicle.make,
-              vehicle.model,
-              vehicle.fuel_type && label(vehicle.fuel_type),
-            ]
-              .filter(Boolean)
-              .join(" · ") || "—"}
+          <div key="details" className="space-y-1">
+            <div>
+              {[
+                vehicle.make,
+                vehicle.model,
+                vehicle.fuel_type && label(vehicle.fuel_type),
+              ]
+                .filter(Boolean)
+                .join(" · ") || "—"}
+              {vehicle.vehicle_type_code && (
+                <small className="block text-[var(--muted)]">
+                  Type: {label(vehicle.vehicle_type_code)}
+                </small>
+              )}
+            </div>
             {vehicle.missing_details?.length ? (
-              <>
-                {" "}
-                <Badge>Details missing</Badge>
-              </>
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge>
+                  Missing: {vehicle.missing_details.map(label).join(", ")}
+                </Badge>
+              </div>
             ) : null}
             <div>
               <TextButton
@@ -598,9 +1052,81 @@ export function DriverReviewPanel({
               </TextButton>
             </div>
           </div>,
-          vehicle.registration_number,
-          label(vehicle.status),
-          label(vehicle.assignment_status),
+          <div key="reg" className="space-y-0.5">
+            <strong>{vehicle.registration_number}</strong>
+            {vehicle.relationship_type && (
+              <small className="block text-[var(--muted)]">
+                {label(vehicle.relationship_type)}
+              </small>
+            )}
+            {vehicle.fleet?.company_name && (
+              <small className="block font-medium text-[var(--accent-text)]">
+                Fleet: {vehicle.fleet.company_name}
+              </small>
+            )}
+          </div>,
+          <div key="compliance" className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className={statusPillClass(vehicle.status)}>
+                {label(vehicle.status)}
+              </span>
+              {vehicle.verification_status && (
+                <span className={statusPillClass(vehicle.verification_status)}>
+                  Docs: {label(vehicle.verification_status)}
+                </span>
+              )}
+            </div>
+            {vehicle.rejected_documents &&
+              vehicle.rejected_documents.length > 0 && (
+                <ul className="m-0 list-none space-y-0.5 p-0 text-xs text-red-600 dark:text-red-400">
+                  {vehicle.rejected_documents.map((rd, idx) => (
+                    <li key={`${rd.document_type}-${idx}`}>
+                      {label(rd.document_type)}: {label(rd.verification_status)}
+                      {rd.rejection_reason
+                        ? ` (${label(rd.rejection_reason)})`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </div>,
+          <div key="auth" className="space-y-0.5 text-xs">
+            {vehicle.owner_authorization ? (
+              <>
+                <span
+                  className={statusPillClass(
+                    vehicle.owner_authorization.status,
+                  )}
+                >
+                  {label(vehicle.owner_authorization.status)}
+                </span>
+                <div className="text-[var(--muted)]">
+                  NOC: {vehicle.owner_authorization.noc_uploaded ? "Yes" : "No"}{" "}
+                  · OTP:{" "}
+                  {vehicle.owner_authorization.owner_otp_verified
+                    ? "Verified"
+                    : "Pending"}
+                </div>
+                <div className="text-[var(--muted)]">
+                  Owner: {vehicle.owner_authorization.owner_phone_masked}
+                </div>
+                <div className="text-[var(--muted)]">
+                  Valid: {dateTime(vehicle.owner_authorization.valid_from)}
+                  {vehicle.owner_authorization.valid_until
+                    ? ` → ${dateTime(vehicle.owner_authorization.valid_until)}`
+                    : ""}
+                </div>
+              </>
+            ) : (
+              <span className="muted">Not required</span>
+            )}
+          </div>,
+          <span
+            key="asgn"
+            className={statusPillClass(vehicle.assignment_status)}
+          >
+            {label(vehicle.assignment_status)}
+          </span>,
           vehicle.assignment_status !== "PENDING" ? (
             "—"
           ) : vehicle.assignment_id ? (
@@ -624,12 +1150,19 @@ export function DriverReviewPanel({
         ])}
         empty="No vehicle registered."
       />
+
       <h3>Pending verification decisions</h3>
       <Table
-        heads={["Type", "Subject", "Requested", "Decision"]}
+        heads={["Type", "Subject", "Status", "Requested", "Decision"]}
         rows={pending.map((item) => [
           label(item.verification_type),
           label(item.subject),
+          <span
+            key={`${item.verification_id}-st`}
+            className={statusPillClass(item.status)}
+          >
+            {label(item.status)}
+          </span>,
           dateTime(item.requested_at),
           <div className="row-actions" key={item.verification_id}>
             <TextButton
@@ -660,41 +1193,99 @@ export function DriverReviewPanel({
         ])}
         empty="No pending manual verifications for this driver or their vehicles."
       />
-      <h3>Onboarding</h3>
-      <p className="muted">
-        {submitted
-          ? "This application is awaiting review."
-          : decided
-            ? `This application is ${label(review.onboarding_status)}.`
-            : `This application is ${label(review.onboarding_status)}. The driver must submit it before an onboarding decision can be made.`}
-      </p>
-      {review.eligibility.reasons.length > 0 && (
-        <p className="muted">
-          Current eligibility reasons:{" "}
-          {review.eligibility.reasons.map(label).join(", ")}. The backend will
-          check eligibility again when approving.
-        </p>
-      )}
-      {decided ? null : (
-        <div className="actions">
-          <Button
-            primary
-            disabled={!submitted}
-            onClick={() =>
-              onboardingDecision(actions, driverId, driverName, "approve")
+
+      <h3>Onboarding &amp; Eligibility</h3>
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={
+              "order-pill " +
+              (review.eligibility.online_allowed ? "good" : "bad")
             }
           >
-            Approve onboarding
-          </Button>
-          <Button
-            disabled={!submitted}
-            onClick={() =>
-              onboardingDecision(actions, driverId, driverName, "reject")
-            }
-          >
-            Reject onboarding
-          </Button>
+            {review.eligibility.online_allowed ? (
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2 size={12} aria-hidden="true" /> Eligible to go
+                online
+              </span>
+            ) : (
+              "Not eligible to go online"
+            )}
+          </span>
+          <span className="muted text-xs">
+            {submitted
+              ? "This application is awaiting review."
+              : decided
+                ? `This application is ${label(review.onboarding_status)}.`
+                : `This application is ${label(review.onboarding_status)}. The driver must submit it before an onboarding decision can be made.`}
+          </span>
         </div>
+
+        {review.eligibility.reasons.length > 0 && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs">
+            <strong className="block font-semibold text-red-700 dark:text-red-300">
+              Blocking eligibility reasons
+            </strong>
+            <ul className="mt-1 mb-0 list-disc space-y-0.5 pl-4 text-[var(--ink)]">
+              {review.eligibility.reasons.map((r) => (
+                <li key={r}>{formatReason(r)}</li>
+              ))}
+            </ul>
+            <p className="mt-1 mb-0 text-[11px] text-[var(--muted)]">
+              The backend re-checks eligibility automatically when approving.
+            </p>
+          </div>
+        )}
+
+        {review.eligibility.warnings &&
+          review.eligibility.warnings.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+              <strong className="inline-flex items-center gap-1 font-semibold">
+                <AlertTriangle size={13} aria-hidden="true" /> Non-blocking
+                warnings
+              </strong>
+              <ul className="mt-1 mb-0 list-disc space-y-0.5 pl-4">
+                {review.eligibility.warnings.map((w) => (
+                  <li key={w}>{formatReason(w)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+        {decided ? null : (
+          <div className="actions">
+            <Button
+              primary
+              disabled={!submitted}
+              onClick={() =>
+                onboardingDecision(actions, driverId, resolvedName, "approve")
+              }
+            >
+              Approve onboarding
+            </Button>
+            <Button
+              disabled={!submitted}
+              onClick={() =>
+                onboardingDecision(actions, driverId, resolvedName, "reject")
+              }
+            >
+              Reject onboarding
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {canReadAudit && (
+        <DriverAuditHistory driverId={driverId} actions={actions} />
+      )}
+
+      {lightbox && (
+        <ImageLightbox
+          images={lightbox.images}
+          initialIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+          onRefresh={actions.refresh}
+        />
       )}
     </Panel>
   );

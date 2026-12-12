@@ -34,7 +34,9 @@ async function route(request: Request, context: Context) {
     // fetch may decompress the body, so the upstream byte count is no longer valid.
     responseHeaders.delete("content-length");
 
-    return new Response(backendResponse.body, {
+    const noBody =
+      backendResponse.status === 204 || backendResponse.status === 304;
+    return new Response(noBody ? null : backendResponse.body, {
       status: backendResponse.status,
       statusText: backendResponse.statusText,
       headers: responseHeaders,

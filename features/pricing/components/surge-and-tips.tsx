@@ -12,7 +12,7 @@ import {
 import { LoadState } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { attempt } from "@/components/cms/screen-utils";
-import type { Market, VehicleType } from "./fare-card-editor";
+import type { Market, VehicleType, ZoneOption } from "./fare-card-editor";
 
 type SurgeRule = {
   id: string;
@@ -28,7 +28,7 @@ type SurgeRule = {
   cap_amount: string | null;
   is_active: boolean;
 };
-type Zone = { id: string; name: string };
+
 type Tips = {
   enabled: boolean;
   amounts: number[];
@@ -55,7 +55,7 @@ function addSurgeDialog(
   actions: Actions,
   market: Market,
   vehicles: VehicleType[],
-  zones: Zone[],
+  serviceableZones: ZoneOption[],
 ) {
   actions.dialog({
     title: `New surge rule · ${market.name}`,
@@ -63,7 +63,7 @@ function addSurgeDialog(
       <p className="muted">
         When several rules match, the highest multiplier wins. Time windows use
         market local time. Days are optional (comma list like Mon,Fri; empty =
-        every day).
+        every day). Restricted zones cannot have surge rules.
       </p>
     ),
     fields: [
@@ -84,10 +84,11 @@ function addSurgeDialog(
         required: true,
         min: "1",
         max: "3",
+        step: "0.05",
       },
       {
         name: "cap_amount",
-        label: "Cap on the extra (₹, optional)",
+        label: `Cap on the extra (${market.currency || "INR"}, optional)`,
         type: "number",
         min: "0",
       },
@@ -96,9 +97,11 @@ function addSurgeDialog(
       { name: "days", label: "Days (time window, optional)" },
       {
         name: "demand_threshold",
-        label: "Demand threshold (demand ratio)",
+        label: "Demand threshold (0.01 to 100, demand ratio)",
         type: "number",
-        min: "0",
+        min: "0.01",
+        max: "100",
+        step: "0.01",
       },
       {
         name: "vehicle_type_id",
@@ -110,35 +113,60 @@ function addSurgeDialog(
       },
       {
         name: "zone_id",
-        label: "Zone",
+        label: "Serviceable zone",
         options: [
           { value: "", label: "Whole market" },
-          ...zones.map((z) => ({ value: z.id, label: z.name })),
+          ...serviceableZones.map((z) => ({
+            value: z.id,
+            label: z.is_active ? z.name : `${z.name} (paused)`,
+          })),
+        ],
+      },
+      {
+        name: "is_active",
+        label: "Initial status",
+        value: "true",
+        options: [
+          { value: "true", label: "Active (switch on immediately)" },
+          { value: "false", label: "Off (save switched off)" },
         ],
       },
     ],
-    submitLabel: "Create and switch on",
+    submitLabel: "Create rule",
     submit: async (form) => {
       const get = (k: string) => String(form.get(k) || "").trim();
+      const name = get("name");
+      if (!name || name.length > 120)
+        throw new Error("Enter a name (1–120 characters).");
       const trigger = get("trigger_type");
       const multiplier = Number(get("multiplier"));
-      if (!(multiplier >= 1 && multiplier <= 3))
+      if (!Number.isFinite(multiplier) || multiplier < 1 || multiplier > 3)
         throw new Error("Multiplier must be between 1.00 and 3.00.");
+      const isActive = form.get("is_active") !== "false";
       const body: Record<string, unknown> = {
-        name: get("name"),
+        name,
         market_id: market.id,
         trigger_type: trigger,
         multiplier: multiplier.toFixed(2),
-        is_active: true,
+        is_active: isActive,
       };
-      if (get("cap_amount")) body.cap_amount = get("cap_amount");
+      if (get("cap_amount")) {
+        const cap = Number(get("cap_amount"));
+        if (!Number.isFinite(cap) || cap < 0)
+          throw new Error("Cap amount must be 0 or greater.");
+        body.cap_amount = get("cap_amount");
+      }
       if (get("vehicle_type_id")) body.vehicle_type_id = get("vehicle_type_id");
       if (get("zone_id")) body.zone_id = get("zone_id");
       if (trigger === "TIME_WINDOW") {
-        if (!TIME.test(get("start_time")) || !TIME.test(get("end_time")))
+        const start = get("start_time");
+        const end = get("end_time");
+        if (!TIME.test(start) || !TIME.test(end))
           throw new Error("Give start and end like 18:00 and 21:00.");
-        body.start_time = get("start_time");
-        body.end_time = get("end_time");
+        if (start === end)
+          throw new Error("Start time and end time must differ.");
+        body.start_time = start;
+        body.end_time = end;
         if (get("days")) {
           const days = get("days")
             .split(",")
@@ -150,16 +178,25 @@ function addSurgeDialog(
           if (days.some((d) => d < 0))
             throw new Error("Days must be like Mon, Tue, Sat.");
           body.days_of_week = [...new Set(days)].sort();
-        } else body.days_of_week = [0, 1, 2, 3, 4, 5, 6];
+        } else {
+          body.days_of_week = [0, 1, 2, 3, 4, 5, 6];
+        }
       }
       if (trigger === "DEMAND_RATIO") {
-        if (!(Number(get("demand_threshold")) > 0))
-          throw new Error("Give a demand threshold above 0.");
+        const threshold = Number(get("demand_threshold"));
+        if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 100)
+          throw new Error(
+            "Demand threshold must be greater than 0 and at most 100.",
+          );
         body.demand_threshold = get("demand_threshold");
       }
       await post("/admin/surge-rules", body);
       actions.refresh();
-      actions.notify("Surge rule created.");
+      actions.notify(
+        isActive
+          ? "Surge rule created and switched on."
+          : "Surge rule created (off).",
+      );
     },
   });
 }
@@ -173,17 +210,33 @@ export function SurgeRules({
   vehicles: VehicleType[];
   actions: Actions;
 }) {
-  const state = useApi<[SurgeRule[], Zone[]]>([
-    `/admin/surge-rules?market_id=${market.id}`,
+  const [filterZoneId, setFilterZoneId] = useState("");
+  const [filterVehicleId, setFilterVehicleId] = useState("");
+  const [filterActive, setFilterActive] = useState<"" | "true" | "false">("");
+
+  const surgeParams = new URLSearchParams({ market_id: market.id });
+  if (filterZoneId) surgeParams.set("zone_id", filterZoneId);
+  if (filterVehicleId) surgeParams.set("vehicle_type_id", filterVehicleId);
+  if (filterActive) surgeParams.set("active", filterActive);
+
+  const state = useApi<[SurgeRule[], ZoneOption[]]>([
+    `/admin/surge-rules?${surgeParams.toString()}`,
     `/admin/markets/${market.id}/zones`,
   ]);
+
   const vehicleName = (id: string | null) =>
     id
       ? (vehicles.find((v) => v.id === id)?.display_name ?? "One vehicle")
       : "All vehicles";
-  const zones = state.data?.[1] ?? [];
+  const allZones = state.data?.[1] ?? [];
+  const serviceableZones = allZones.filter(
+    (z) => z.zone_type === "SERVICEABLE",
+  );
   const zoneName = (id: string | null) =>
-    id ? (zones.find((z) => z.id === id)?.name ?? "One zone") : "Whole market";
+    id
+      ? (allZones.find((z) => z.id === id)?.name ?? "One zone")
+      : "Whole market";
+  const hasFilters = Boolean(filterZoneId || filterVehicleId || filterActive);
 
   return (
     <DashCard
@@ -194,16 +247,74 @@ export function SurgeRules({
           type="button"
           className="dash-button pricing-icon-button"
           disabled={!state.data}
-          onClick={() => addSurgeDialog(actions, market, vehicles, zones)}
+          onClick={() =>
+            addSurgeDialog(actions, market, vehicles, serviceableZones)
+          }
         >
           <Plus size={14} aria-hidden="true" /> New rule
         </button>
       }
     >
+      <div className="drivers-filters">
+        <select
+          aria-label="Filter surge rules by zone"
+          className="zones-select"
+          value={filterZoneId}
+          onChange={(e) => setFilterZoneId(e.target.value)}
+        >
+          <option value="">All zones</option>
+          {serviceableZones.map((z) => (
+            <option key={z.id} value={z.id}>
+              {z.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter surge rules by vehicle type"
+          className="zones-select"
+          value={filterVehicleId}
+          onChange={(e) => setFilterVehicleId(e.target.value)}
+        >
+          <option value="">All vehicles</option>
+          {vehicles.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.display_name}
+            </option>
+          ))}
+        </select>
+        <div
+          className="dash-segmented"
+          role="group"
+          aria-label="Filter surge rules by status"
+        >
+          {(
+            [
+              { value: "", label: "All" },
+              { value: "true", label: "On" },
+              { value: "false", label: "Off" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value || "all"}
+              type="button"
+              aria-pressed={filterActive === opt.value}
+              className={filterActive === opt.value ? "active" : ""}
+              onClick={() => setFilterActive(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {!state.data ? (
         <LoadState error={state.error} retry={actions.refresh} />
       ) : state.data[0].length === 0 ? (
-        <p className="dash-empty">No surge rules in {market.name}.</p>
+        <p className="dash-empty">
+          {hasFilters
+            ? "No surge rules match the selected filters."
+            : `No surge rules in ${market.name}.`}
+        </p>
       ) : (
         <div className="orders-table-wrap">
           <table className="dash-table">
@@ -233,7 +344,7 @@ export function SurgeRules({
                     ×{Number(r.multiplier).toFixed(2)}
                     {r.cap_amount && (
                       <small className="drivers-hint">
-                        max +{rupees(r.cap_amount)}
+                        max +{rupees(r.cap_amount, market.currency)}
                       </small>
                     )}
                   </td>
@@ -334,30 +445,38 @@ function TipForm({
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const parsed = amounts
+  const rawParts = amounts
     .split(",")
     .map((a) => a.trim())
-    .filter(Boolean)
-    .map(Number);
-  const maxTotal = Number(max);
-  const error = parsed.some((a) => !Number.isInteger(a) || a < 1 || a > 100)
-    ? "Each amount must be a whole number from 1 to 100."
-    : parsed.length > 6
-      ? "Up to 6 amounts."
-      : parsed.some((a, i) => i > 0 && a <= parsed[i - 1])
-        ? "List the amounts from smallest to largest."
-        : enabled && parsed.length === 0
-          ? "Add at least one amount."
-          : max !== "" &&
-              (!Number.isInteger(maxTotal) || maxTotal < 0 || maxTotal > 100)
-            ? "The total limit must be a whole number up to 100."
-            : enabled && parsed.length > 0 && maxTotal < parsed[0]
-              ? "The total limit must be at least the smallest amount."
-              : "";
+    .filter(Boolean);
+  const parsed = rawParts.map(Number);
+  const maxRaw = max.trim();
+  const maxTotal = Number(maxRaw);
+
+  // Backend TipSettingsUpdate ALWAYS requires 1–6 unique ascending ints (1..100)
+  // and max_total (1..100) >= largest preset, even when enabled === false.
+  const error =
+    parsed.length === 0
+      ? "Enter 1 to 6 preset amounts (required even when tips are disabled)."
+      : parsed.length > 6
+        ? "Up to 6 amounts."
+        : parsed.some((a) => !Number.isInteger(a) || a < 1 || a > 100)
+          ? "Each amount must be a whole number from 1 to 100."
+          : parsed.some((a, i) => i > 0 && a <= parsed[i - 1])
+            ? "List unique amounts in strictly ascending order."
+            : maxRaw === "" ||
+                !Number.isInteger(maxTotal) ||
+                maxTotal < 1 ||
+                maxTotal > 100
+              ? "The per-order tip limit must be a whole number from 1 to 100."
+              : maxTotal < parsed[parsed.length - 1]
+                ? `The per-order tip limit must be at least the largest preset (${parsed[parsed.length - 1]}).`
+                : "";
+
   const changed =
     enabled !== tips.enabled ||
     parsed.join(",") !== tips.amounts.join(",") ||
-    (Number(max) || 0) !== tips.max_total;
+    (maxRaw === "" ? 0 : maxTotal) !== tips.max_total;
 
   return (
     <DashCard
@@ -379,7 +498,7 @@ function TipForm({
                 body: JSON.stringify({
                   enabled,
                   amounts: parsed,
-                  max_total: Number(max) || 0,
+                  max_total: maxTotal,
                   reason: reason.trim(),
                 }),
               });
@@ -402,7 +521,10 @@ function TipForm({
           Customers can add a tip
         </label>
         <label>
-          <span>Tip buttons (₹, comma separated)</span>
+          <span>
+            Tip buttons ({market.currency || "INR"}, 1–6 unique ascending values
+            1–100)
+          </span>
           <input
             value={amounts}
             placeholder="10, 20, 30"
@@ -411,7 +533,10 @@ function TipForm({
           />
         </label>
         <label>
-          <span>Most a customer can tip per order (₹)</span>
+          <span>
+            Most a customer can tip per order ({market.currency || "INR"},
+            1–100)
+          </span>
           <input
             inputMode="numeric"
             value={max}
@@ -420,10 +545,17 @@ function TipForm({
             onChange={(e) => setMax(e.target.value)}
           />
         </label>
-        {error && (
-          <p className="order-error" role="alert">
-            {error}
+        {!changed && tips.amounts.length === 0 ? (
+          <p className="drivers-hint">
+            Not configured for {market.name} yet. Enter 1–6 preset amounts and a
+            per-order limit to save.
           </p>
+        ) : (
+          error && (
+            <p className="order-error" role="alert">
+              {error}
+            </p>
+          )
         )}
         {changed && (
           <>

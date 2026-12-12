@@ -11,14 +11,20 @@ export async function GET() {
     const data: unknown = await response.json();
     if (typeof data !== "object" || data === null || !("status" in data))
       throw new Error("Invalid health response");
+    const checks =
+      "checks" in data &&
+      typeof data.checks === "object" &&
+      data.checks !== null
+        ? (data.checks as Record<string, unknown>)
+        : undefined;
     if (response.ok && data.status === "ok")
       return Response.json(
-        { status: "healthy" },
+        { status: "healthy", checks },
         { headers: { "Cache-Control": "no-store" } },
       );
     if (response.status === 503 && data.status === "degraded")
       return Response.json(
-        { status: "degraded" },
+        { status: "degraded", checks },
         { headers: { "Cache-Control": "no-store" } },
       );
     throw new Error("Unexpected health response");
