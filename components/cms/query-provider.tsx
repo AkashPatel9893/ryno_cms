@@ -1,11 +1,22 @@
 "use client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig, domAnimation } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ADMIN_LOGOUT_SYNC_KEY, dropInMemorySession } from "@/lib/cms/auth";
 
 export function QueryProvider({ children }: { children: ReactNode }) {
-  const [client] = useState(() => new QueryClient());
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            staleTime: 15_000,
+            retry: 1,
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+  );
   useEffect(() => {
     const clear = () => client.clear();
     const onTokenRefreshed = () => {
@@ -35,12 +46,14 @@ export function QueryProvider({ children }: { children: ReactNode }) {
   }, [client]);
   return (
     <QueryClientProvider client={client}>
-      <MotionConfig
-        reducedMotion="user"
-        transition={{ duration: 0.18, ease: "easeOut" }}
-      >
-        {children}
-      </MotionConfig>
+      <LazyMotion features={domAnimation} strict>
+        <MotionConfig
+          reducedMotion="user"
+          transition={{ duration: 0.18, ease: "easeOut" }}
+        >
+          {children}
+        </MotionConfig>
+      </LazyMotion>
     </QueryClientProvider>
   );
 }

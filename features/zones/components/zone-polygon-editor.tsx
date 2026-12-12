@@ -33,16 +33,7 @@ const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 const DEFAULT_CENTER: [number, number] = [12.9716, 77.5946];
-
-function escapeHtml(text: string): string {
-  return text.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ] as string,
-  );
-}
+const EMPTY_ZONES: ContextZone[] = [];
 
 /**
  * Interactive Leaflet polygon editor synchronized two-way with a `"lat, lng"` coordinate textarea.
@@ -52,7 +43,7 @@ export function ZonePolygonEditor({
   value,
   onChange,
   zoneType = "SERVICEABLE",
-  existingZones = [],
+  existingZones = EMPTY_ZONES,
   height = 320,
   rows = 5,
   disabled = false,
@@ -87,7 +78,7 @@ export function ZonePolygonEditor({
   }, [disabled]);
 
   const { resolvedTheme } = useTheme();
-  const dark = resolvedTheme !== "light";
+  const dark = resolvedTheme === "dark";
 
   useEffect(() => {
     box.current?.classList.toggle("dark", dark);
@@ -96,45 +87,55 @@ export function ZonePolygonEditor({
   // Initialize Leaflet map once on the client.
   useEffect(() => {
     let cancelled = false;
-    void import("leaflet").then((mod) => {
-      if (cancelled || !box.current || map.current) return;
-      L.current = mod;
-      const instance = mod
-        .map(box.current, { zoomControl: true, attributionControl: true })
-        .setView(DEFAULT_CENTER, 12);
-      mod
-        .tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 })
-        .addTo(instance);
-      contextLayer.current = mod.layerGroup().addTo(instance);
-      drawLayer.current = mod.layerGroup().addTo(instance);
+    let rafId: number | null = null;
+    void import("leaflet")
+      .then((mod) => {
+        if (cancelled || !box.current || map.current) return;
+        L.current = mod;
+        const instance = mod
+          .map(box.current, { zoomControl: true, attributionControl: true })
+          .setView(DEFAULT_CENTER, 12);
+        mod
+          .tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 })
+          .addTo(instance);
+        contextLayer.current = mod.layerGroup().addTo(instance);
+        drawLayer.current = mod.layerGroup().addTo(instance);
 
-      instance.on("click", (event: Leaflet.LeafletMouseEvent) => {
-        if (disabledRef.current) return;
-        const current = pointsRef.current;
-        if (current.length >= MAX_BOUNDARY_POINTS) return;
-        const next: [number, number][] = [
-          ...current,
-          [roundCoord(event.latlng.lat), roundCoord(event.latlng.lng)],
-        ];
-        // Update ref synchronously so rapid back-to-back clicks never drop a vertex before React commits.
-        pointsRef.current = next;
-        onChangeRef.current(formatBoundary(next));
+        instance.on("click", (event: Leaflet.LeafletMouseEvent) => {
+          if (disabledRef.current) return;
+          const current = pointsRef.current;
+          if (current.length >= MAX_BOUNDARY_POINTS) return;
+          const next: [number, number][] = [
+            ...current,
+            [roundCoord(event.latlng.lat), roundCoord(event.latlng.lng)],
+          ];
+          // Update ref synchronously so rapid back-to-back clicks never drop a vertex before React commits.
+          pointsRef.current = next;
+          onChangeRef.current(formatBoundary(next));
+        });
+
+        map.current = instance;
+        resize.current = new ResizeObserver(() =>
+          map.current?.invalidateSize(),
+        );
+        resize.current.observe(box.current);
+        // Invalidate once after modal/layout paint so tiles fill immediately.
+        rafId = requestAnimationFrame(() => map.current?.invalidateSize());
+        box.current.dispatchEvent(new Event("zone-leaflet-ready"));
+      })
+      .catch(() => {
+        // Ignore dynamic Leaflet chunk load failures on unmount or offline transitions.
       });
-
-      map.current = instance;
-      resize.current = new ResizeObserver(() => instance.invalidateSize());
-      resize.current.observe(box.current);
-      // Invalidate once after modal/layout paint so tiles fill immediately.
-      requestAnimationFrame(() => instance.invalidateSize());
-      box.current.dispatchEvent(new Event("zone-leaflet-ready"));
-    });
     return () => {
       cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
       resize.current?.disconnect();
+      resize.current = null;
       map.current?.remove();
       map.current = null;
       contextLayer.current = null;
       drawLayer.current = null;
+      didInitialFit.current = false;
     };
   }, []);
 
@@ -154,10 +155,6 @@ export function ZonePolygonEditor({
             dashArray: "4 6",
             fillOpacity: 0.05,
             interactive: false,
-          })
-          .bindTooltip(escapeHtml(zone.name), {
-            sticky: false,
-            direction: "center",
           })
           .addTo(group);
       }

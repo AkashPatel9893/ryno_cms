@@ -112,7 +112,7 @@ export function LiveMapCanvas({
   const select = useRef(onSelectOrder);
   const inspectTrip = useRef(onInspectTrip);
   const { resolvedTheme } = useTheme();
-  const dark = resolvedTheme !== "light";
+  const dark = resolvedTheme === "dark";
 
   useEffect(() => {
     select.current = onSelectOrder;
@@ -130,26 +130,35 @@ export function LiveMapCanvas({
   // Create the map once.
   useEffect(() => {
     let cancelled = false;
-    void import("leaflet").then((mod) => {
-      if (cancelled || !box.current || map.current) return;
-      L.current = mod;
-      map.current = mod
-        .map(box.current, { zoomControl: true, attributionControl: true })
-        .setView(START, 12);
-      group.current = mod.layerGroup().addTo(map.current);
-      // Keep tiles filling the box when the layout around it changes.
-      resize.current = new ResizeObserver(() => map.current?.invalidateSize());
-      resize.current.observe(box.current);
-      // Fire one redraw now that the library is here.
-      box.current.dispatchEvent(new Event("leaflet-ready"));
-    });
+    void import("leaflet")
+      .then((mod) => {
+        if (cancelled || !box.current || map.current) return;
+        L.current = mod;
+        map.current = mod
+          .map(box.current, { zoomControl: true, attributionControl: true })
+          .setView(START, 12);
+        group.current = mod.layerGroup().addTo(map.current);
+        // Keep tiles filling the box when the layout around it changes.
+        resize.current = new ResizeObserver(() =>
+          map.current?.invalidateSize(),
+        );
+        resize.current.observe(box.current);
+        // Fire one redraw now that the library is here.
+        box.current.dispatchEvent(new Event("leaflet-ready"));
+      })
+      .catch(() => {
+        // Ignore dynamic Leaflet chunk load failures on unmount or offline transitions.
+      });
     return () => {
       cancelled = true;
       resize.current?.disconnect();
+      resize.current = null;
       map.current?.remove();
       map.current = null;
       tiles.current = null;
       group.current = null;
+      fittedMarket.current = null;
+      focused.current = null;
     };
   }, []);
 

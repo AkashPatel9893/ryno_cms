@@ -17,7 +17,7 @@ import {
 } from "@/lib/cms/auth";
 
 const signInSchema = z.object({
-  email: z.string().trim().email("Enter your work email."),
+  email: z.string().trim().pipe(z.email("Enter your work email.")),
   password: z.string().min(1, "Enter your password."),
 });
 type SignInValues = z.infer<typeof signInSchema>;
@@ -92,7 +92,7 @@ export function LoginGate({
               width={112}
               height={52}
               alt="Ryno mobility"
-              priority
+              preload
             />
             <span>Operations workspace</span>
           </div>

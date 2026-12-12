@@ -1,4 +1,8 @@
-import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import {
+  createListenerMiddleware,
+  createSlice,
+  type PayloadAction,
+} from "@reduxjs/toolkit";
 import type { Period } from "@/lib/cms/types";
 
 const STORAGE_KEY_MARKET = "ryno_cms_market_id";
@@ -29,13 +33,6 @@ const workspaceSlice = createSlice({
     },
     setSelectedMarketId(state, action: PayloadAction<string | null>) {
       state.selectedMarketId = action.payload;
-      if (typeof window !== "undefined") {
-        if (action.payload) {
-          localStorage.setItem(STORAGE_KEY_MARKET, action.payload);
-        } else {
-          localStorage.removeItem(STORAGE_KEY_MARKET);
-        }
-      }
     },
     initializeSelectedMarket(state, action: PayloadAction<string | null>) {
       if (state.selectedMarketId) return;
@@ -46,7 +43,11 @@ const workspaceSlice = createSlice({
 
 export function readStoredMarketId(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem(STORAGE_KEY_MARKET);
+  try {
+    return localStorage.getItem(STORAGE_KEY_MARKET);
+  } catch {
+    return null;
+  }
 }
 
 export const {
@@ -56,4 +57,25 @@ export const {
   setSelectedMarketId,
   initializeSelectedMarket,
 } = workspaceSlice.actions;
+
+export function createWorkspaceListenerMiddleware() {
+  const listenerMiddleware = createListenerMiddleware();
+  listenerMiddleware.startListening({
+    actionCreator: setSelectedMarketId,
+    effect: (action) => {
+      if (typeof window === "undefined") return;
+      try {
+        if (action.payload) {
+          localStorage.setItem(STORAGE_KEY_MARKET, action.payload);
+        } else {
+          localStorage.removeItem(STORAGE_KEY_MARKET);
+        }
+      } catch {
+        // Ignore storage access restrictions (e.g. strict privacy modes).
+      }
+    },
+  });
+  return listenerMiddleware;
+}
+
 export const workspaceReducer = workspaceSlice.reducer;

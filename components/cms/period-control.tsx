@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "motion/react";
+import { m } from "motion/react";
 
 import { useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
@@ -119,7 +119,7 @@ export function PeriodControl({ period, periods, onChange }: Props) {
             collisionPadding={12}
             aria-label="Choose reporting period"
           >
-            <motion.div
+            <m.div
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
             >
@@ -221,7 +221,7 @@ export function PeriodControl({ period, periods, onChange }: Props) {
                   </button>
                 </div>
               </div>
-            </motion.div>
+            </m.div>
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

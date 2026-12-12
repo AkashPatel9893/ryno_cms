@@ -11,12 +11,49 @@ import {
 } from "@/lib/cms/auth";
 import { RequestError } from "@/lib/cms/error";
 
+type ErrorPayload = {
+  message?: string;
+  code?: string;
+  details?: unknown;
+};
+
 type RetriableRequest = InternalAxiosRequestConfig & {
   retried?: boolean;
   accessToken?: string | null;
 };
+
+async function readErrorPayload(
+  raw: unknown,
+): Promise<ErrorPayload | undefined> {
+  if (typeof Blob !== "undefined" && raw instanceof Blob) {
+    try {
+      const text = await raw.text();
+      if (!text) return undefined;
+      const parsed: unknown = JSON.parse(text);
+      return parsed && typeof parsed === "object"
+        ? (parsed as ErrorPayload)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (raw && typeof raw === "object") return raw as ErrorPayload;
+  return undefined;
+}
+
+function createIdempotencyKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 const client = axios.create({
   baseURL: "/api/v1",
+  timeout: 30_000,
   headers: { "Cache-Control": "no-cache" },
 });
 
@@ -31,9 +68,8 @@ client.interceptors.request.use(async (config: RetriableRequest) => {
 
 client.interceptors.response.use(
   undefined,
-  async (
-    error: AxiosError<{ message?: string; code?: string; details?: unknown }>,
-  ) => {
+  async (error: AxiosError<ErrorPayload | Blob>) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
     const config = error.config as RetriableRequest | undefined;
     const token = config?.accessToken;
     if (
@@ -58,7 +94,7 @@ client.interceptors.response.use(
       clearAdminSession();
       window.dispatchEvent(new CustomEvent("ryno:admin_unauthorized"));
     }
-    const data = error.response?.data;
+    const data = await readErrorPayload(error.response?.data);
     // A reset (or new) account must set its own password first. The change form needs the current
     // (temporary) password, so sign out: signing in again leads straight to that form.
     if (
@@ -73,7 +109,6 @@ client.interceptors.response.use(
         }),
       );
     }
-    if (axios.isCancel(error)) return Promise.reject(error);
     throw new RequestError(
       data?.message ||
         (error.response
@@ -116,7 +151,7 @@ export function post<T>(path: string, body: unknown = {}, idempotent = false) {
     method: "POST",
     body: JSON.stringify(body),
     headers: idempotent
-      ? { "Idempotency-Key": crypto.randomUUID() }
+      ? { "Idempotency-Key": createIdempotencyKey() }
       : undefined,
   });
 }

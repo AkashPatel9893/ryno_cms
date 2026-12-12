@@ -1,2 +1,5 @@
 allowBuilds:
   unrs-resolver: true
+overrides:
+  "cross-spawn@>=7.0.0 <7.1.1": ">=7.1.1"
+  "minimatch@>=7.0.0 <=11.0.7": ">=11.0.8"

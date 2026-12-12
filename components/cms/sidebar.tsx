@@ -35,7 +35,7 @@ export function Sidebar({
           width={112}
           height={51}
           alt="Ryno mobility"
-          priority
+          preload
         />
       </Link>
       <nav aria-label="Main navigation">

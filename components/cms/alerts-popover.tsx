@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { ArrowRight, Bell, BellOff, RefreshCw } from "lucide-react";
@@ -100,10 +100,7 @@ export function AlertsPopover({
           aria-label="Operational alerts"
           className="z-[100] w-[380px] max-w-[calc(100vw-24px)] overflow-hidden overscroll-contain rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_16px_44px_#17181224,0_2px_8px_#1718120a] outline-none"
         >
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
+          <m.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}>
             <div className="flex items-start justify-between gap-4 border-b border-[var(--line)] px-5 py-4">
               <div>
                 <h2 className="m-0 text-sm font-semibold">
@@ -262,7 +259,7 @@ export function AlertsPopover({
                 <ArrowRight size={13} aria-hidden="true" />
               </Link>
             </div>
-          </motion.div>
+          </m.div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

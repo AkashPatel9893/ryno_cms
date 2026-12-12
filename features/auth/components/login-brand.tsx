@@ -9,7 +9,7 @@ export function LoginBrand() {
         width={144}
         height={66}
         alt="Ryno mobility"
-        priority
+        preload
       />
       <div className="login-brand-content">
         <span className="login-brand-eyebrow">
@@ -27,7 +27,7 @@ export function LoginBrand() {
             width={800}
             height={656}
             alt=""
-            priority
+            preload
           />
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "motion/react";
+import { m } from "motion/react";
 
 import { useQuery } from "@tanstack/react-query";
 import { Spinner } from "@/components/ui/spinner";
@@ -90,10 +90,7 @@ export function BackendHealth() {
           aria-label="Backend health"
           className="z-[100] w-[280px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--ink)] shadow-[0_16px_44px_#17181224,0_2px_8px_#1718120a] outline-none"
         >
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
+          <m.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}>
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--muted)]">
                 <Activity size={18} aria-hidden="true" />
@@ -149,7 +146,7 @@ export function BackendHealth() {
               )}
               {health.isFetching ? "Checking…" : "Refresh status"}
             </button>
-          </motion.div>
+          </m.div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

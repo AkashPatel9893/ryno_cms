@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Plus, X } from "lucide-react";
@@ -58,6 +58,7 @@ type Zone = {
 
 const MIN_PRIORITY = -1000;
 const MAX_PRIORITY = 1000;
+const EMPTY_ZONES: Zone[] = [];
 
 function reasonOf(form: FormData) {
   const reason = String(form.get("reason") || "").trim();
@@ -324,7 +325,17 @@ function ServiceZones({ actions }: { actions: Actions }) {
     market ? [`/admin/markets/${market.id}/zones`] : [],
     Boolean(market),
   );
-  const marketZones = zones.data?.[0] ?? [];
+  const marketZones = useMemo(
+    () => zones.data?.[0] ?? EMPTY_ZONES,
+    [zones.data],
+  );
+  const editingSiblingZones = useMemo(
+    () =>
+      editingShapeZone
+        ? marketZones.filter((z) => z.id !== editingShapeZone.id)
+        : EMPTY_ZONES,
+    [marketZones, editingShapeZone],
+  );
   const live = useApi<[{ items: LiveDriver[]; truncated: boolean }]>(
     market && canDispatch ? [`/admin/live/drivers?market_id=${market.id}`] : [],
     Boolean(market && canDispatch),
@@ -482,9 +493,7 @@ function ServiceZones({ actions }: { actions: Actions }) {
         <EditZoneShapeModal
           key={editingShapeZone.id}
           zone={editingShapeZone}
-          existingZones={marketZones.filter(
-            (z) => z.id !== editingShapeZone.id,
-          )}
+          existingZones={editingSiblingZones}
           actions={actions}
           onClose={() => setEditingShapeZone(null)}
         />

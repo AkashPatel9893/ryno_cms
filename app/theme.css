@@ -10,6 +10,7 @@
   --border: #e4e7e2;
   --input: #e4e7e2;
   --ring: #c44d26;
+  --destructive: #c53d2a;
 }
 html.dark {
   color-scheme: dark;
@@ -30,6 +31,7 @@ html.dark {
   --border: #42423f;
   --input: #42423f;
   --ring: #ff9c70;
+  --destructive: #ff7b66;
   --sidebar: #141414;
 }
 .theme-menu-label {

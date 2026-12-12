@@ -261,3 +261,44 @@
 - **API / Schema / Contract Impact:** None.
 - **Verification Run:** `tsc --noEmit`, `eslint`, `prettier --check` PASS; Playwright 22/22 PASS (Chrome); width sweep 57/57 page×width checks with no horizontal overflow.
 - **Open Blockers / Handoff Notes:** With empty mock data 14 of 19 pages showed the error screen (they need real response shapes), so their bodies were not measured on a phone; only the shared shell was. Check those on a real phone after signing in.
+
+---
+
+## CP-20261212-007 — External Packages Audit, Dependency Updates, Security Overrides & P0/P1 Usage Fixes
+
+- **Timestamp:** 2026-12-12 18:55 IST
+- **Agent / API / Author:** Antigravity Coordinator + Parallel External Packages Auditor (`b5cd9c72`) & Engineer (`6be3067f`) (Conversation `77450815-595d-4ad2-9715-4dca958dab28`)
+- **Branch:** `main`
+- **Status:** `DONE`
+- **Follows up on:** `CP-20261212-006`
+- **Work Summary:**
+  - **Dependencies & security hygiene:**
+    - Removed unused devDependency `@tailwindcss/turbopack`.
+    - Upgraded safe minor/patch versions (`next` & `eslint-config-next` `16.4.6` → `16.5.1`, `axios` `1.22.0`, `@reduxjs/toolkit` `2.16.0`, `@tanstack/react-query` `5.108.7`, `@hookform/resolvers` `7.0.13`, `radix-ui` `1.8.4`, `lucide-react` `1.90.0`, `react-hook-form` `7.93.0`, `tailwind-merge` `3.7.3`, `@playwright/test` `1.66.0`, `lint-staged` `17.7.0`, `prettier` `3.10.2`) and aligned `@types/node` to `^24` matching local Node 24.
+    - Added version-scoped `pnpm-workspace.yaml` overrides (`cross-spawn@>=7.0.0 <7.1.1` → `>=7.1.1`, `minimatch@>=7.0.0 <=11.0.7` → `>=11.0.8`), dropping `pnpm audit` from 5 dev advisories to **0 vulnerabilities**.
+  - **P0 fixes:**
+    - **Leaflet (`zone-polygon-editor.tsx`, `zones-screen.tsx`, `live-map-canvas.tsx`, `app/globals.css`):** cancelled `requestAnimationFrame` on unmount, guarded `map.current?.invalidateSize()`, reset refs on unmount, caught dynamic `import("leaflet")` failures, fixed dark-mode hydration flash (`resolvedTheme === "dark"`), memoized `marketZones` & `editingSiblingZones` so the 30s driver poll no longer wipes draggable vertex pins mid-drag, removed dead non-interactive hover tooltip, and fixed `.zone-polygon-map.leaflet-container` selector.
+    - **Axios (`lib/cms/api.ts`):** added `timeout: 30_000`, prioritized `axios.isCancel(error)` at top of interceptor, added `Blob` JSON error decoding (`readErrorPayload`) so export/download errors and `403 PASSWORD_CHANGE_REQUIRED` sign-out work properly, and guarded `crypto.randomUUID()` with non-HTTPS fallback.
+    - **Tailwind CSS v4 (`app/globals.css`, `app/theme.css`):** moved `@import "react-day-picker/style.css"` above `@custom-variant`, wrapped bare element resets in `@layer base` so utility classes are not overridden, and added `@theme inline` color mappings + `--destructive` theme tokens so `components/ui/*` utilities emit CSS rules.
+    - **Redux Toolkit (`lib/store/workspace-slice.ts`, `lib/store/store.ts`):** removed impure `localStorage` side effects from `setSelectedMarketId` reducer, wrapped `readStoredMarketId()` in `try/catch`, and moved persistence into a `createListenerMiddleware` registered in `makeStore`.
+  - **P1 fixes:**
+    - Replaced deprecated Zod v3 `.email()` with `z.string().trim().pipe(z.email(...))` in `login-gate.tsx`.
+    - Replaced deprecated Next.js 16 `next/image` `priority` prop with `preload` across `sidebar.tsx`, `login-brand.tsx`, and `login-gate.tsx`.
+    - Fixed `useApi` in `lib/cms/use-api.ts` to return `result.isLoading` and guard `enabled && paths.length > 0`, configured `QueryClient` defaults in `query-provider.tsx`, and deduplicated the 60s `/admin/alerts?status=OPEN&limit=50` poll between `workspace.tsx` and `nav-counts.ts`.
+    - Switched Motion from full `motion` to `<LazyMotion features={domAnimation} strict>` + `m.*` across all 5 animated components (cutting largest shared JS chunk from `336.1 KB` → `245.8 KB`) and made `workspace.tsx` section transitions opacity-only so `position: fixed` overlays are never trapped.
+    - Cleaned `next.config.ts` (removed unused `agentFeedback`, `cacheComponents`, `partialPrefetching`; added `experimental.optimizePackageImports: ["lucide-react", "radix-ui"]`).
+- **Files Touched / Created:**
+  - `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `next.config.ts`
+  - `app/globals.css`, `app/theme.css`
+  - `lib/cms/api.ts`, `lib/cms/use-api.ts`, `lib/store/workspace-slice.ts`, `lib/store/store.ts`
+  - `components/cms/query-provider.tsx`, `components/cms/sidebar.tsx`, `components/cms/workspace.tsx`, `components/cms/account-menu.tsx`, `components/cms/alerts-popover.tsx`, `components/cms/backend-health.tsx`, `components/cms/period-control.tsx`
+  - `features/auth/components/login-brand.tsx`, `features/auth/components/login-gate.tsx`, `features/live-map/components/live-map-canvas.tsx`, `features/zones/components/zone-polygon-editor.tsx`, `features/zones/components/zones-screen.tsx`
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:**
+  - `npx tsc --noEmit` → **PASS (`0` errors)**
+  - `npx eslint features components app lib tests --max-warnings=0` → **PASS (`0` errors, `0` warnings)**
+  - `npx prettier --check features components app lib tests` → **PASS**
+  - `pnpm build` (`Next.js 16.5.1 Turbopack`) → **PASS (`30` routes, `29/29` static pages)**
+  - `PW_CHANNEL=chrome NO_PROXY=127.0.0.1,localhost npx playwright test --workers=1` → **PASS (`22/22` passed)**
+  - `pnpm audit` → **PASS (`0` vulnerabilities)**
+- **Open Blockers / Handoff Notes:** None (held major upgrades `motion@15`, `react-day-picker@10`, `eslint@10`, `typescript@7` for future dedicated migrations).

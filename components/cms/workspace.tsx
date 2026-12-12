@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Menu, X } from "lucide-react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -290,8 +290,9 @@ export default function Workspace({
   }, [signedIn, workspaceData, section, sectionAllowed]);
 
   // Poll only OPEN operational alerts (60s) when the admin has `alerts.manage`.
+  // Matches `nav-counts.ts` so TanStack Query deduplicates the request.
   const alerts = useApi<[OpsAlertList]>(
-    ["/admin/alerts?status=OPEN&limit=20"],
+    ["/admin/alerts?status=OPEN&limit=50"],
     signedIn && canAlerts,
     60_000,
   );
@@ -579,9 +580,13 @@ export default function Workspace({
                 </button>
               </div>
             )}
-            <motion.div key={section} initial={{ y: 3 }} animate={{ y: 0 }}>
+            <m.div
+              key={section}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+            >
               {screen}
-            </motion.div>
+            </m.div>
             <footer>
               <span>
                 {activeMarket

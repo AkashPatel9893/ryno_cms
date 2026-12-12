@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "motion/react";
+import { m } from "motion/react";
 
 import { ChevronDown, KeyRound, LogOut, Smartphone } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
@@ -78,10 +78,7 @@ export function AccountMenu({
           sideOffset={10}
           collisionPadding={12}
         >
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
+          <m.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}>
             <DropdownMenu.Label className="account-menu-heading">
               <span className="account-menu-avatar" aria-hidden="true">
                 {initials || "AD"}
@@ -138,7 +135,7 @@ export function AccountMenu({
               <Smartphone size={15} strokeWidth={1.8} aria-hidden="true" />
               Sign out all devices
             </DropdownMenu.Item>
-          </motion.div>
+          </m.div>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
