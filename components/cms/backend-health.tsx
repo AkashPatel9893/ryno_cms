@@ -77,8 +77,8 @@ export function BackendHealth() {
           className="inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600"
         >
           <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
+          {/* Phones show only the coloured dot (the label is in aria-label), so the top bar fits 375 px. */}
           <span className="hidden sm:inline">Backend {label}</span>
-          <span className="sm:hidden">{label}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>

@@ -246,3 +246,18 @@
 - **API / Schema / Contract Impact:** None.
 - **Verification Run:** `tsc --noEmit`, `eslint`, `prettier --check` PASS. Playwright 22/22 PASS using installed Chrome (`PW_CHANNEL=chrome`; bundled Playwright browser not downloaded). Proxy allow-list covers every API prefix the CMS calls (admin, payments, trips, config). BFF auth routes match backend `/auth/admin/login`, `/auth/refresh`, `/auth/logout`, `/auth/admin/change-password`. Backend only trusts X-Forwarded-For from configured proxies.
 - **Open Blockers / Handoff Notes:** (1) README still says `NEXT_PUBLIC_BACKEND_WS_URL` defaults to the AWS server; the code now has no default (sockets off when unset). `.env.local` sets both values. (2) `window.__RYNO_TEST_TOKEN__` test hook in `lib/cms/auth.ts` also ships in production builds; consider gating to e2e. (3) Changes were staged by another process during this audit; nothing edited here except this entry.
+
+---
+
+## CP-20261212-006 — Phone Layout Fixes (375 px) + README Socket Note
+
+- **Timestamp:** 2026-12-12 19:10 IST
+- **Agent / API / Author:** Claude Code (Opus 5.5)
+- **Branch:** `main`
+- **Status:** `DONE`
+- **Follows up on:** `CP-20261212-005`
+- **Work Summary:** Measured all 19 workspace pages at 375 / 768 / 1280 px (mocked session, empty data). Fixed on phones: the top bar's buttons (355 px) no longer overflow (breadcrumb section name hidden ≤640 px since the page heading shows it; `header-right` no longer shrinks; Backend health shows only its dot on phones, label kept in `aria-label`); `.orders` page wrapper column capped at the page width (`minmax(0, 1fr)`), fixing Partners stat row (619 px) and Customers tabs; stat cards wrap long values. README: live sockets stay off when `NEXT_PUBLIC_BACKEND_WS_URL` is empty (no AWS default any more).
+- **Files Touched / Created:** `app/globals.css`, `components/cms/backend-health.tsx`, `README.md`, `checkpoint.md`.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** `tsc --noEmit`, `eslint`, `prettier --check` PASS; Playwright 22/22 PASS (Chrome); width sweep 57/57 page×width checks with no horizontal overflow.
+- **Open Blockers / Handoff Notes:** With empty mock data 14 of 19 pages showed the error screen (they need real response shapes), so their bodies were not measured on a phone; only the shared shell was. Check those on a real phone after signing in.

@@ -1733,8 +1733,22 @@ td small {
   .breadcrumb {
     gap: 12px;
   }
+  /* The page heading below already names the section; on phones the top bar keeps only its
+     buttons, so a long section name can't push the account menu off screen. */
+  .breadcrumb > strong {
+    display: none;
+  }
   .header-right {
     gap: 10px;
+    flex-shrink: 0;
+  }
+  /* Two stat cards a row on phones: let long labels/values wrap instead of widening the page. */
+  .dash-kpi {
+    min-width: 0;
+  }
+  .dash-kpi-label,
+  .dash-kpi strong {
+    overflow-wrap: anywhere;
   }
   .notification {
     min-width: 28px;
@@ -3156,6 +3170,8 @@ html:not(.dark) .dash-tag.kyc {
 /* ── Orders (Ryno Ops v1) ────────────────────────────────────────────────── */
 .orders {
   display: grid;
+  /* One column no wider than the page, so a wide child (stat row, tabs) can't widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .orders-tabs {

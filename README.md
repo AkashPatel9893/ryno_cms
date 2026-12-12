@@ -16,8 +16,8 @@ pnpm dev --port 3000
 - The browser only calls `/api/v1/*` on this app. `app/api/v1/[[...path]]/route.ts` forwards it to
   the backend, so there is no CORS setup.
 - Live updates use WebSockets, which that proxy can't carry, so the browser connects to the backend directly at
-  `NEXT_PUBLIC_BACKEND_WS_URL` (`wss://…` for the AWS server, `ws://localhost:8000` locally; it defaults to the AWS
-  server). Today only Support is live: `/ws/admin/support/inbox` (tickets, replies, counts, the sidebar badge) and
+  `NEXT_PUBLIC_BACKEND_WS_URL` (`wss://…` for the AWS server, `ws://localhost:8000` locally; with no value the sockets
+  stay off and screens fall back to polling). Today only Support is live: `/ws/admin/support/inbox` (tickets, replies, counts, the sidebar badge) and
   `/ws/admin/support/queue` (live-chat queue), kept open by `useSupportLive` in the workspace. They need
   `support.manage`; without it the sockets stay off and the screens fall back to refresh and 15-second polling.
   `lib/cms/live-socket.ts` handles the auth message, ping, reconnect and token renewal for any future socket.
