@@ -199,7 +199,7 @@ export function HowItWorks({ actions }: { actions: Actions }) {
       <div className="stack">
         <DashCard
           title="All content keys"
-          sub={`${allKeys.length} keys configured in CMS.`}
+          sub={`${allKeys.length} ${allKeys.length === 1 ? "key" : "keys"} configured in CMS.`}
         >
           <ul className="space-y-2">
             {allKeys.map((k) => {

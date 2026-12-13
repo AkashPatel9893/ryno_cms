@@ -15,6 +15,7 @@ import {
   type Aggregate,
   type Dashboard,
   type Point,
+  dateTime,
 } from "@/lib/cms/client";
 import { LoadState } from "@/components/cms/ui";
 import { type ScreenProps } from "@/components/cms/screen-utils";
@@ -42,6 +43,8 @@ type Alert = {
   status: string;
   title: string;
   occurrence_count: number;
+  created_at: string;
+  last_seen_at: string | null;
 };
 type Pending = { driver_id?: string; verification_id?: string };
 
@@ -730,12 +733,16 @@ export function DashboardScreen({ period, actions }: ScreenProps) {
                     </span>
                     <span className="dash-attention-text">
                       {alert.title}
-                      {alert.occurrence_count > 1 && (
-                        <small>
-                          {" "}
-                          · seen {number(alert.occurrence_count)} times
-                        </small>
-                      )}
+                      <small>
+                        {alert.occurrence_count > 1
+                          ? ` · seen ${number(alert.occurrence_count)} times`
+                          : ""}
+                        {/* Old alerts stay open; when it was last seen tells ops if it still matters. */}
+                        {` · last ${dateTime(
+                          alert.last_seen_at ?? alert.created_at,
+                          activeMarket?.timezone || "Asia/Kolkata",
+                        )}`}
+                      </small>
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button

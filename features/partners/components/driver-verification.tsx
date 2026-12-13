@@ -11,6 +11,7 @@ import {
   useWorkspace,
   type Actions,
   type AdminActionEntry,
+  vehicleName,
 } from "@/lib/cms/client";
 import { RequestError } from "@/lib/cms/error";
 import { JsonDiffView } from "@/components/cms/json-diff";
@@ -1023,8 +1024,7 @@ export function DriverReviewPanel({
           <div key="details" className="space-y-1">
             <div>
               {[
-                vehicle.make,
-                vehicle.model,
+                vehicleName(vehicle.make, vehicle.model),
                 vehicle.fuel_type && label(vehicle.fuel_type),
               ]
                 .filter(Boolean)

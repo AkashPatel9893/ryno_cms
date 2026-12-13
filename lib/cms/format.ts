@@ -42,13 +42,45 @@ export function number(value: unknown) {
   return Number(value || 0).toLocaleString("en-IN");
 }
 
+/** Abbreviations that stay in capitals when a code becomes words ("KYC_APPROVED" → "KYC Approved"). */
+const ACRONYMS = new Set([
+  "B2B",
+  "B2C",
+  "CSV",
+  "DL",
+  "ETA",
+  "GPS",
+  "GST",
+  "GSTIN",
+  "ID",
+  "IFSC",
+  "KYC",
+  "NOC",
+  "OTP",
+  "PAN",
+  "PDF",
+  "POD",
+  "PUC",
+  "RC",
+  "SLA",
+  "SOS",
+  "UPI",
+  "VPA",
+]);
+
 export function label(value: unknown) {
   return value == null
     ? "Not available"
     : String(value)
         .toLowerCase()
         .split("_")
-        .map((s) => (s ? s[0].toUpperCase() + s.slice(1) : ""))
+        .map((s) =>
+          !s
+            ? ""
+            : ACRONYMS.has(s.toUpperCase())
+              ? s.toUpperCase()
+              : s[0].toUpperCase() + s.slice(1),
+        )
         .join(" ");
 }
 
@@ -99,4 +131,22 @@ export function displayNameOf(
     return user.email.split("@")[0];
   }
   return "Admin account";
+}
+
+/**
+ * Make and model as one name, each word once: the backend often stores the make inside the model
+ * too ("Tata" + "Tata Ace" → "Tata Ace", not "Tata Tata Ace").
+ */
+export function vehicleName(...parts: unknown[]): string {
+  const seen = new Set<string>();
+  const words: string[] = [];
+  for (const part of parts) {
+    if (part == null) continue;
+    for (const word of String(part).trim().split(/\s+/)) {
+      if (!word || seen.has(word.toLowerCase())) continue;
+      seen.add(word.toLowerCase());
+      words.push(word);
+    }
+  }
+  return words.join(" ");
 }

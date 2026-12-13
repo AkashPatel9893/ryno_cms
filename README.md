@@ -161,6 +161,12 @@ SOS focus and the Safety owner change were checked with fake data.
 Writes were checked with fake data only. **Not run for real yet:** "Run payouts now" and fixing a
 stuck payout (they move money).
 
+Checked again 13 December 2026 (read only) after a full test of both apps: every screen loads with
+no failed calls. Codes shown as words keep abbreviations in capitals (`label()` in `lib/cms/format.ts`:
+UPI, SOS, KYC, PAN, PUC, RC…), and make and model are shown once each (`vehicleName()`). Staff with no
+name are shown by email or phone in the audit log and staff activity. Dashboard alerts show when they
+were last seen.
+
 ## Open work
 
 - Document photos read "unavailable" in KYC review: the backend does not return `https://` links

@@ -474,7 +474,13 @@ function Coupons({
                         <small>
                           {c.vehicle_type_codes &&
                           c.vehicle_type_codes.length > 0
-                            ? `Vehicles: ${c.vehicle_type_codes.join(", ")}`
+                            ? `Vehicles: ${c.vehicle_type_codes
+                                .map(
+                                  (code) =>
+                                    vehicleTypes.find((vt) => vt.code === code)
+                                      ?.display_name ?? code,
+                                )
+                                .join(", ")}`
                             : "All vehicles"}
                         </small>
                       </td>

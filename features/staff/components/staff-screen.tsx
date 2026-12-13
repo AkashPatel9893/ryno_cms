@@ -182,6 +182,17 @@ export function StaffScreen({ actions }: ScreenProps) {
     ["/admin/admin-actions/feed?limit=200"],
     loaded && canAudit,
   );
+  // Staff with no name in the feed are named from the staff list (email, else phone).
+  const staffState = useApi<
+    [
+      Page<{
+        id: string;
+        name: string | null;
+        email: string | null;
+        phone: string | null;
+      }>,
+    ]
+  >(["/admin/staff?limit=200"], loaded && canManage);
   const [selected, setSelected] = useState<string | null>(null);
 
   if (!loaded || !user) {
@@ -217,7 +228,16 @@ export function StaffScreen({ actions }: ScreenProps) {
   const who = (id: string) =>
     id === user.id
       ? `You (${myName})`
-      : (names.get(id) ?? `Staff ${id.slice(0, 8)}`);
+      : (names.get(id) ??
+        (() => {
+          const member = staffState.data?.[0]?.items.find((m) => m.id === id);
+          return (
+            member?.name ||
+            member?.email ||
+            member?.phone ||
+            `Staff ${id.slice(0, 8)}`
+          );
+        })());
 
   return (
     <div className="orders">

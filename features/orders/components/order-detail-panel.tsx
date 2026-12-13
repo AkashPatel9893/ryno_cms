@@ -302,6 +302,12 @@ export function OrderDetailPanel({
           ? "Loading…"
           : `Driver ${order.assigned_driver_id.slice(0, 8)}`;
 
+  // Assignments and trips carry only ids; the assigned driver's name is known, so use it.
+  const driverLabel = (id: string) =>
+    id === order.assigned_driver_id && driverName !== "Loading…"
+      ? driverName
+      : `Driver ${id.slice(0, 8)}`;
+
   const stops = useMemo(
     () =>
       [...(detail?.order.stops ?? [])].sort(
@@ -694,7 +700,7 @@ export function OrderDetailPanel({
                     <span>
                       <strong>{label(a.source)}</strong>
                       <small>
-                        Driver {a.driver_id.slice(0, 8)} · Vehicle{" "}
+                        {driverLabel(a.driver_id)} · Vehicle ID{" "}
                         {a.vehicle_id.slice(0, 8)} ·{" "}
                         {dateTime(a.assigned_at, tz)}
                       </small>
@@ -728,7 +734,7 @@ export function OrderDetailPanel({
                         {t.trip_number} (Attempt #{t.attempt_number})
                       </strong>
                       <small>
-                        Driver {t.driver_id.slice(0, 8)} · Started{" "}
+                        {driverLabel(t.driver_id)} · Started{" "}
                         {dateTime(t.created_at, tz)}
                       </small>
                       {liveTrip?.id === t.id &&

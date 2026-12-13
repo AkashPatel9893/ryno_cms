@@ -1,3 +1,4 @@
+import { vehicleName } from "@/lib/cms/format";
 import type { Document, DriverReview } from "./driver-verification";
 
 export type DocumentGroup = {
@@ -41,8 +42,7 @@ export function documentGroups(
       groups.push({
         key: id,
         title: vehicle.registration_number,
-        sub:
-          [vehicle.make, vehicle.model].filter(Boolean).join(" ") || undefined,
+        sub: vehicleName(vehicle.make, vehicle.model) || undefined,
         documents,
       });
     } else {

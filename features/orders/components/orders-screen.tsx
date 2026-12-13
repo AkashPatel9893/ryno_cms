@@ -453,7 +453,14 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                                 o.payment.method === "NONE"
                                   ? "—"
                                   : label(o.payment.method)}
-                                <small>{label(o.payment.status)}</small>
+                                <small>
+                                  {/* A cancelled or failed order never took this payment. */}
+                                  {o.payment.status === "PENDING" &&
+                                  (o.status_group === "CANCELLED" ||
+                                    o.status_group === "FAILED")
+                                    ? "Not charged"
+                                    : label(o.payment.status)}
+                                </small>
                               </td>
                               <td>
                                 <StatusPill group={o.status_group} />

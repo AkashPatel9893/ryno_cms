@@ -13,7 +13,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { dateTime, label } from "@/lib/cms/client";
+import { dateTime, label, vehicleName } from "@/lib/cms/client";
 
 export type LookupProblem = {
   code: string;
@@ -67,12 +67,22 @@ export function browserUrl(url: string | null | undefined): string | null {
   return url && /^https?:\/\//i.test(url) ? url : null;
 }
 
-/** "DRIVER_DOC_MISSING:DRIVING_LICENCE" → "Driving licence: driver doc missing". */
+/** Plain words for the per-document reason codes; other codes are spelled out as they are. */
+const REASON_WORDS: Record<string, string> = {
+  DRIVER_DOC_MISSING: "not uploaded",
+  DRIVER_DOC_NOT_VERIFIED: "not verified yet",
+  DRIVER_DOC_EXPIRED: "expired",
+  VEHICLE_DOC_MISSING: "not uploaded",
+  VEHICLE_DOC_NOT_VERIFIED: "not verified yet",
+  VEHICLE_DOC_EXPIRED: "expired",
+};
+
+/** "DRIVER_DOC_MISSING:DRIVING_LICENCE" → "Driving Licence: not uploaded". */
 export function formatReason(reason: string): string {
   const parts = reason.split(":");
   const code = parts[0] ?? reason;
   const subject = parts.slice(1).join(":");
-  const text = label(code).toLowerCase();
+  const text = REASON_WORDS[code] ?? label(code).toLowerCase();
   if (!subject) return text.charAt(0).toUpperCase() + text.slice(1);
   return `${label(subject)}: ${text}`;
 }
@@ -872,9 +882,7 @@ export function KycLookupEvidenceCard({
             <EvidenceField
               labelText="Make & Model"
               value={
-                [asStr(summary.make), asStr(summary.model)]
-                  .filter(Boolean)
-                  .join(" ") || null
+                vehicleName(asStr(summary.make), asStr(summary.model)) || null
               }
             />
             <EvidenceField

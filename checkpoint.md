@@ -317,3 +317,27 @@
 - **API / Schema / Contract Impact:** None.
 - **Verification Run:** tsc, lint, format:check PASS. Playwright 21/22 on the first run (`zones-and-security.spec.ts` security-headers test timed out while an Android build was using the CPU), then that test PASS on re-run.
 - **Open Blockers / Handoff Notes:** Not committed.
+
+---
+
+## CP-20261213-001 — Full Read-Only CMS Test After the App Test; Display Fixes
+
+- **Timestamp:** 2026-12-13 23:40 IST
+- **Agent / API / Author:** Claude Code (Opus 5.5)
+- **Status:** `DONE`
+- **Follows up on:** CP-20261212-008
+- **Work Summary:**
+  - Opened every screen against the live backend, read only: Dashboard, Live map, Orders (register, refunds, admin actions, order detail), Ops alerts, Safety, Support, Drivers & KYC, Zones & vehicles, Rider incentives, Pricing, Payments & reports (all tabs), Customers, Marketing (all tabs), Analytics, Staff, Business rules, Data, Audit log. No failed API calls or console errors. Today's test trip, cash payment, Help chat ticket and the test driver appear correctly.
+  - Fixed: codes turned into words lost their capitals ("Upi", "Sos", "Kyc", "Pan", "Puc", "Rc"). `label()` now keeps known abbreviations upper case.
+  - Fixed: "Tata Tata" on vehicle documents. New `vehicleName()` (each word once), used in driver verification, document groups, KYC evidence and the safety incident panel.
+  - Fixed: coupons listed vehicle codes (`TATA_ACE`); they now show vehicle names.
+  - Fixed: cancelled and failed orders showed payment "Pending"; they now say "Not charged".
+  - Fixed: order assignments and trip attempts showed "Driver 668b13b9"; they show the assigned driver's name.
+  - Fixed: the audit log and Staff activity showed "Staff e7993977" for staff with no name; they now use email, else phone, from the staff list.
+  - Fixed: Dashboard alerts now show when they were last seen (several open alerts are from November).
+  - Fixed: go-online reasons read "driver doc missing"; now "not uploaded", "not verified yet" or "expired".
+  - Fixed: "Use Change password" hint and "1 keys configured".
+- **Files Touched:** `lib/cms/format.ts`, `features/audit/components/audit-screen.tsx`, `features/dashboard/components/dashboard-screen.tsx`, `features/marketing/components/{marketing-screen,how-it-works}.tsx`, `features/orders/components/{orders-screen,order-detail-panel}.tsx`, `features/partners/components/{document-groups.ts,driver-verification.tsx,kyc-evidence.tsx}`, `features/safety/components/incident-panel.tsx`, `features/staff/components/{staff-admin,staff-screen}.tsx`, `README.md`.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** tsc, eslint, prettier PASS. Fixes checked in the browser on live data. Playwright 22/22 PASS.
+- **Open Blockers / Handoff Notes:** Not changed (settings, not bugs): customer tips are off in Pricing, which is why the app shows no tip option. Six `DRIVER_GPS_LOST` alerts from 5–28 Nov are still open; ops can resolve them (not done here, it is a write). Document photos still "unavailable" (BACKEND_TODO B6). Not committed.

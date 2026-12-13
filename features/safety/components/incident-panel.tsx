@@ -10,6 +10,7 @@ import {
   useWorkspace,
   type Actions,
   type Page,
+  vehicleName,
 } from "@/lib/cms/client";
 import { DashCard } from "@/components/cms/ops-ui";
 
@@ -260,7 +261,7 @@ export function IncidentPanel({
   };
 
   const vehicleMakeModel = detail?.vehicle
-    ? [detail.vehicle.make, detail.vehicle.model].filter(Boolean).join(" ")
+    ? vehicleName(detail.vehicle.make, detail.vehicle.model)
     : "";
 
   return (

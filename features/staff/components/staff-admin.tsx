@@ -451,9 +451,9 @@ export function StaffDirectory({
                         {isSelf ? (
                           <span
                             className="text-[11px] text-[var(--muted)]"
-                            title="Use Change password on your account card"
+                            title="Change your own password from the account menu"
                           >
-                            Use Change password
+                            Your password: account menu
                           </span>
                         ) : (
                           <button

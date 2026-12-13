@@ -74,7 +74,23 @@ type StaffOption = {
   id: string;
   name: string | null;
   email: string | null;
+  phone?: string | null;
 };
+
+/** Name, else email, else phone: the audit feed sends only an id for staff with no name. */
+function staffLabel(
+  staff: StaffOption | undefined,
+  fallbackName?: string | null,
+  id = "",
+) {
+  return (
+    fallbackName ||
+    staff?.name ||
+    staff?.email ||
+    staff?.phone ||
+    `Staff ${id.slice(0, 8)}`
+  );
+}
 
 type TimelineEvent = {
   id: string;
@@ -233,11 +249,13 @@ function readInitialParams(): {
 
 function ActionDetailModal({
   entry,
+  staff,
   timeZone,
   onClose,
   onOpenTimeline,
 }: {
   entry: AdminActionEntry;
+  staff?: StaffOption;
   timeZone: string;
   onClose: () => void;
   onOpenTimeline: (entityType: string, entityId: string) => void;
@@ -301,7 +319,7 @@ function ActionDetailModal({
           <div>
             <dt>Admin</dt>
             <dd>
-              {entry.admin_name || `Staff ${entry.admin_user_id.slice(0, 8)}`}
+              {staffLabel(staff, entry.admin_name, entry.admin_user_id)}
               <span className="block font-mono text-[11px] text-[var(--muted)]">
                 {entry.admin_user_id}
               </span>
@@ -692,7 +710,7 @@ export function AuditScreen({ period, actions }: ScreenProps) {
                   )}
                 {staffList.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name || s.email || `Staff ${s.id.slice(0, 8)}`}
+                    {staffLabel(s, null, s.id)}
                     {s.name && s.email ? ` (${s.email})` : ""}
                   </option>
                 ))}
@@ -816,8 +834,13 @@ export function AuditScreen({ period, actions }: ScreenProps) {
                           </td>
                           <td>
                             <strong>
-                              {item.admin_name ||
-                                `Staff ${item.admin_user_id.slice(0, 8)}`}
+                              {staffLabel(
+                                staffList.find(
+                                  (s) => s.id === item.admin_user_id,
+                                ),
+                                item.admin_name,
+                                item.admin_user_id,
+                              )}
                             </strong>
                             <small className="drivers-hint font-mono">
                               {item.admin_user_id.slice(0, 8)}…
@@ -1081,6 +1104,7 @@ export function AuditScreen({ period, actions }: ScreenProps) {
         <ActionDetailModal
           key={selectedAction.id}
           entry={selectedAction}
+          staff={staffList.find((s) => s.id === selectedAction.admin_user_id)}
           timeZone={timeZone}
           onClose={() => setSelectedAction(null)}
           onOpenTimeline={openEntityTimeline}
