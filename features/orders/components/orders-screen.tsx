@@ -22,8 +22,15 @@ import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { JsonDiffView } from "@/components/cms/json-diff";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
-import { OrderDetailPanel } from "./order-detail-panel";
-import { StatusPill } from "./order-status";
+import {
+  formatOrderPaymentMethod,
+  OrderDetailPanel,
+} from "./order-detail-panel";
+import {
+  statusGroupFor,
+  StatusPill,
+  TERMINAL_ORDER_STATUSES,
+} from "./order-status";
 import { RefundQueue } from "./refund-queue";
 
 type Summary = {
@@ -51,6 +58,49 @@ function readInitialSearchParam(): string {
   return new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
 }
 
+function readInitialOrderIdParam(): string {
+  if (typeof window === "undefined") return "";
+  return (
+    new URLSearchParams(window.location.search).get("order_id")?.trim() ?? ""
+  );
+}
+
+type OrderDetailStub = {
+  order: {
+    id: string;
+    order_number?: string;
+    market_id?: string;
+    status?: string;
+    payment_timing?: string;
+    currency?: string;
+    quoted_amount?: string;
+    final_amount?: string | null;
+    is_priority?: boolean;
+    assigned_driver_id?: string | null;
+    created_at: string;
+    delivered_at?: string | null;
+    stops?: { stop_type?: string; address_line_1?: string }[];
+    payment?: {
+      method?: string | null;
+      status?: string;
+      paid_at?: string | null;
+    };
+    payment_split?: {
+      wallet_part?: string;
+      cash_part?: string;
+      hold_status?: string;
+    } | null;
+  };
+};
+
+const IN_PROGRESS_GROUPS = [
+  "UNASSIGNED",
+  "AWAITING_PAYMENT",
+  "CONFIRMED",
+  "ACTIVE",
+] as const;
+const REGISTER_POLL_MS = 30_000;
+
 export function OrdersScreen({ period, actions }: ScreenProps) {
   const { activeMarket, loaded, can } = useWorkspace();
   const marketId = activeMarket?.id ?? null;
@@ -60,6 +110,7 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
   const canExport = !loaded || can("data.export");
 
   const [initialQ] = useState(readInitialSearchParam);
+  const [initialOrderId] = useState(readInitialOrderIdParam);
 
   const [tab, setTab] = useState<Tab>(() =>
     canOrders ? "Order register" : "Refunds",
@@ -113,6 +164,10 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
     has_tip: tipped,
   };
 
+  // Only auto-poll the register on unfiltered page 1 when active orders exist so
+  // pagination, search typing and status-filtered selections are never disrupted.
+  const canAutoPollRegister = !cursor && !group && !search;
+
   const orders = useApi<[Page<Order>]>(
     [
       `/admin/order-register?${scopeQuery(period, marketId, {
@@ -123,10 +178,25 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
       })}`,
     ],
     canOrders && tab === "Order register",
+    (data) => {
+      if (!canAutoPollRegister) return false;
+      const items = data?.[0]?.items ?? [];
+      return items.some((o) => !TERMINAL_ORDER_STATUSES.has(o.status))
+        ? REGISTER_POLL_MS
+        : false;
+    },
   );
   const summary = useApi<[Summary]>(
     [`/admin/order-register/summary?${scopeQuery(period, marketId, filters)}`],
     canOrders && tab === "Order register",
+    (data) => {
+      if (!canAutoPollRegister) return false;
+      const countsByGroup = data?.[0]?.counts_by_group;
+      if (!countsByGroup) return false;
+      return IN_PROGRESS_GROUPS.some((g) => (countsByGroup[g] ?? 0) > 0)
+        ? REGISTER_POLL_MS
+        : false;
+    },
   );
   const counts = summary.data?.[0];
   const rows = orders.data?.[0];
@@ -137,6 +207,82 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
     rows?.items[0] ??
     null;
 
+  /** Fetches an order by UUID and resolves its register row (falling back to a detail stub). */
+  async function fetchOrderRowById(orderIdRaw: string): Promise<Order> {
+    const orderId = orderIdRaw.trim();
+    const detail = await api<OrderDetailStub>(
+      `/admin/orders/${encodeURIComponent(orderId)}`,
+    );
+    const o = detail.order;
+    const created = new Date(o.created_at).getTime();
+    let row: Order | undefined;
+    if (o.order_number && !Number.isNaN(created)) {
+      const day = (offset: number) =>
+        new Date(created + offset * 86_400_000).toISOString().slice(0, 10);
+      try {
+        const found = await api<Page<Order>>(
+          `/admin/order-register?${new URLSearchParams({
+            q: o.order_number,
+            from: day(-1),
+            to: day(1),
+            limit: "5",
+          })}`,
+        );
+        row = found.items.find((item) => item.id === o.id);
+      } catch {
+        // Fall back to constructing a register stub from detail.order below.
+      }
+    }
+    if (row) return row;
+
+    const pickup = o.stops?.find((s) => s.stop_type === "PICKUP");
+    const drop = [...(o.stops ?? [])]
+      .reverse()
+      .find((s) => s.stop_type !== "PICKUP");
+    return {
+      id: o.id,
+      order_number: o.order_number || o.id.slice(0, 8),
+      market_id: o.market_id || activeMarket?.id || "",
+      status: o.status || "UNKNOWN",
+      status_group: statusGroupFor(o.status),
+      is_priority: o.is_priority,
+      created_at: o.created_at,
+      completed_at: o.delivered_at ?? null,
+      customer: {
+        id: "",
+        customer_number: "",
+        display_name: "Customer",
+        customer_type: "INDIVIDUAL",
+        phone_masked: "—",
+        phone_full: "",
+      },
+      route: {
+        pickup_label: pickup?.address_line_1 || "Pickup",
+        drop_label: drop?.address_line_1 || "Drop",
+        stop_count: o.stops?.length ?? 2,
+      },
+      vehicle_type: { id: "", code: "", name: "—" },
+      fare: {
+        quoted_amount: o.quoted_amount ?? "0.00",
+        final_amount: o.final_amount ?? null,
+        currency: o.currency || activeMarket?.currency || "INR",
+      },
+      payment: {
+        payment_id: null,
+        method: o.payment?.method ?? "NONE",
+        timing: o.payment_timing ?? "POST_DELIVERY",
+        status: o.payment?.status ?? "PENDING",
+        gateway_status: null,
+        paid_at: o.payment?.paid_at ?? null,
+        refunded_amount: "0.00",
+        wallet_part: o.payment_split?.wallet_part,
+        cash_part: o.payment_split?.cash_part ?? null,
+        hold_status: o.payment_split?.hold_status ?? null,
+      },
+      assigned_driver_id: o.assigned_driver_id ?? null,
+    };
+  }
+
   /** Exact lookup (no date window), then the register row so the usual detail panel opens. */
   async function lookupOrderByNumber(wantedRaw: string, silent = false) {
     const wanted = wantedRaw.trim();
@@ -146,24 +292,7 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
       const ref = await api<{ id: string; order_number: string }>(
         `/admin/orders/by-number/${encodeURIComponent(wanted)}`,
       );
-      // The register only searches within a date range (at most a year), so use the order's own day.
-      const detail = await api<{ order: { created_at: string } }>(
-        `/admin/orders/${ref.id}`,
-      );
-      const created = new Date(detail.order.created_at).getTime();
-      const day = (offset: number) =>
-        new Date(created + offset * 86_400_000).toISOString().slice(0, 10);
-      const found = await api<Page<Order>>(
-        `/admin/order-register?${new URLSearchParams({
-          q: ref.order_number,
-          from: day(-1),
-          to: day(1),
-          limit: "5",
-        })}`,
-      );
-      const row = found.items.find((o) => o.id === ref.id);
-      if (!row)
-        throw new Error(`Found ${ref.order_number}, but could not load it.`);
+      const row = await fetchOrderRowById(ref.id);
       setLooked(row);
       setSelected(row);
       setNumber("");
@@ -182,21 +311,43 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
     }
   }
 
-  // When navigated from CommandSearch via `/orders?q=ORD-...`, auto-open exact order match across dates.
-  const autoLookedRef = useRef(false);
+  // When navigated from Ops Alerts (`/orders?order_id=...`) or CommandSearch (`/orders?q=ORD-...`),
+  // auto-open the exact order across dates. Mark completed only after a non-cancelled resolve so
+  // React Strict Mode's initial mount/cleanup/remount cycle never drops the deep link.
+  const autoLookedKeyRef = useRef("");
   useEffect(() => {
-    if (
-      autoLookedRef.current ||
-      !initialQ ||
-      !canOrders ||
-      !EXACT_ORDER_PATTERN.test(initialQ)
-    ) {
-      return;
-    }
-    autoLookedRef.current = true;
-    void lookupOrderByNumber(initialQ, true);
+    if (!canOrders) return;
+    const lookupKey = initialOrderId
+      ? `id:${initialOrderId}`
+      : initialQ && EXACT_ORDER_PATTERN.test(initialQ)
+        ? `q:${initialQ}`
+        : "";
+    if (!lookupKey || autoLookedKeyRef.current === lookupKey) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const targetId = initialOrderId
+          ? initialOrderId
+          : (
+              await api<{ id: string; order_number: string }>(
+                `/admin/orders/by-number/${encodeURIComponent(initialQ)}`,
+              )
+            ).id;
+        const row = await fetchOrderRowById(targetId);
+        if (!cancelled) {
+          autoLookedKeyRef.current = lookupKey;
+          setLooked(row);
+          setSelected(row);
+        }
+      } catch {
+        // Silent auto-lookup on deep-link; the register list remains usable.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canOrders, initialQ]);
+  }, [canOrders, initialOrderId, initialQ]);
 
   const visibleTabs = tabs.filter((t) => {
     if (t === "Order register") return canOrders;
@@ -449,10 +600,7 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                                 )}
                               </td>
                               <td>
-                                {!o.payment.method ||
-                                o.payment.method === "NONE"
-                                  ? "—"
-                                  : label(o.payment.method)}
+                                {formatOrderPaymentMethod(o.payment) ?? "—"}
                                 <small>
                                   {/* A cancelled or failed order never took this payment. */}
                                   {o.payment.status === "PENDING" &&
@@ -460,6 +608,10 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                                     o.status_group === "FAILED")
                                     ? "Not charged"
                                     : label(o.payment.status)}
+                                  {Number(o.payment.wallet_part ?? 0) > 0 &&
+                                  o.payment.hold_status
+                                    ? ` · Hold ${label(o.payment.hold_status).toLowerCase()}`
+                                    : ""}
                                 </small>
                               </td>
                               <td>
@@ -500,6 +652,10 @@ export function OrdersScreen({ period, actions }: ScreenProps) {
                 onAudit={() => {
                   setSelected(current);
                   setTab("Admin actions");
+                }}
+                onLiveChange={() => {
+                  void summary.refetch();
+                  if (!group && !cursor) void orders.refetch();
                 }}
               />
             )}

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Plus } from "lucide-react";
 import {
+  AccessDenied,
   api,
   dateTime,
   exportData,
@@ -19,6 +20,10 @@ import { clearOpenedRecord, useOpenedRecord } from "@/lib/cms/open-record";
 import { LoadState, Pager } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import { attempt, type ScreenProps } from "@/components/cms/screen-utils";
+import {
+  BookingBlocksTab,
+  type BookingBlockReviewItem,
+} from "./booking-blocks-tab";
 import { CustomerSidePanel, type Customer } from "./customer-side-panel";
 import {
   BusinessAccountDetailModal,
@@ -44,21 +49,29 @@ const customerStatuses = [
   { value: "BLOCKED", label: "Blocked" },
 ] as const;
 
-const tabs = ["All customers", "B2B accounts", "Web enquiries"] as const;
+const tabs = [
+  "All customers",
+  "Booking blocks",
+  "B2B accounts",
+  "Web enquiries",
+] as const;
 type Tab = (typeof tabs)[number];
 const openEnquiry = ["NEW", "ASSIGNED", "FOLLOW_UP"];
 
 export function CustomersScreen({ period, actions }: ScreenProps) {
   const { can, loaded } = useWorkspace();
   const canCustomers = loaded && can("customers.manage");
+  const canReviewBlocks = loaded && can("customers.review");
   const canPartners = loaded && can("partners.manage");
   const canSupport = loaded && can("support.manage");
 
   const defaultTab: Tab = canCustomers
     ? "All customers"
-    : canPartners
-      ? "B2B accounts"
-      : "Web enquiries";
+    : canReviewBlocks
+      ? "Booking blocks"
+      : canPartners
+        ? "B2B accounts"
+        : "Web enquiries";
   const [selectedTab, setSelectedTab] = useState<Tab | null>(null);
   // A search pick always lands on the main list.
   const searched = useOpenedRecord<Customer>("customer");
@@ -66,7 +79,13 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
     ? "All customers"
     : (selectedTab ?? defaultTab);
 
-  // Strictly gate /admin/web-enquiries on support.manage so Customers-only admins never hit 403.
+  // Strictly gate badge requests on their own permissions so narrow roles never hit 403.
+  const blocksBadge = useApi<[Page<BookingBlockReviewItem>]>(
+    ["/admin/customers/booking-blocks?status=PENDING_REVIEW&limit=1"],
+    canReviewBlocks,
+  );
+  const pendingBlocksCount = blocksBadge.data?.[0]?.total_count ?? 0;
+
   const enquiryBadge = useApi<[Page<WebEnquiryItem>]>(
     ["/admin/web-enquiries?limit=50"],
     canSupport,
@@ -74,6 +93,26 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
   const openCount = enquiryBadge.data?.[0].items.filter((e) =>
     openEnquiry.includes(e.status),
   ).length;
+
+  if (
+    loaded &&
+    !canCustomers &&
+    !canReviewBlocks &&
+    !canPartners &&
+    !canSupport
+  ) {
+    return (
+      <AccessDenied
+        sectionLabel="Customers"
+        requiredPerms={[
+          "customers.manage",
+          "customers.review",
+          "partners.manage",
+          "support.manage",
+        ]}
+      />
+    );
+  }
 
   return (
     <div className="orders">
@@ -92,6 +131,11 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
               }}
             >
               {t}
+              {t === "Booking blocks" &&
+              canReviewBlocks &&
+              pendingBlocksCount > 0
+                ? ` (${pendingBlocksCount})`
+                : ""}
               {t === "Web enquiries" && canSupport && openCount
                 ? ` (${openCount})`
                 : ""}
@@ -105,6 +149,13 @@ export function CustomersScreen({ period, actions }: ScreenProps) {
           period={period}
           actions={actions}
           allowed={canCustomers}
+          loaded={loaded}
+        />
+      )}
+      {shownTab === "Booking blocks" && (
+        <BookingBlocksTab
+          actions={actions}
+          allowed={canReviewBlocks}
           loaded={loaded}
         />
       )}
@@ -352,14 +403,21 @@ function AllCustomers({
                         })}
                       </td>
                       <td>
-                        <span
-                          className={
-                            "order-pill " +
-                            (c.status === "ACTIVE" ? "good" : "bad")
-                          }
-                        >
-                          {label(c.status)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={
+                              "order-pill " +
+                              (c.status === "ACTIVE" ? "good" : "bad")
+                            }
+                          >
+                            {label(c.status)}
+                          </span>
+                          {c.booking_blocked && (
+                            <span className="order-pill bad">
+                              Booking blocked
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

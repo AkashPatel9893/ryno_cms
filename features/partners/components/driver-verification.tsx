@@ -64,6 +64,8 @@ export type Document = {
   document_type: string;
   /** Set on vehicle documents. */
   vehicle_id?: string;
+  registration_number?: string | null;
+  vehicle_type_code?: string | null;
   identifier_masked: string | null;
   name_on_document?: string | null;
   issue_date?: string | null;
@@ -94,6 +96,7 @@ export type Bank = {
   verification_status: string;
   is_primary?: boolean;
   verified_at?: string | null;
+  rejection_reason?: string | null;
 };
 
 export type OwnerAuthorization = {
@@ -122,8 +125,11 @@ export type Vehicle = {
   make: string | null;
   model: string | null;
   fuel_type: string | null;
+  color?: string | null;
   /** make / model / fuel_type still unknown; information only, never blocks approval. */
   missing_details?: string[];
+  /** make / model / fuel_type typed by the driver and not yet confirmed by RC or admin. */
+  unconfirmed_details?: string[];
   status: string;
   relationship_type?: string;
   assignment_status: string;
@@ -199,23 +205,49 @@ function statusPillClass(status: string | null | undefined): string {
   return "order-pill " + (STATUS_TONE[status.toUpperCase()] ?? "wait");
 }
 
-/** Fills or corrects make, model and fuel type from the RC; only changed fields are sent. */
+/** Fills, corrects, or confirms driver-entered make, model and fuel type from the RC. */
 function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
+  const unconfirmed = new Set(vehicle.unconfirmed_details ?? []);
+  const hasUnconfirmed = unconfirmed.size > 0;
   actions.dialog({
     title: `Vehicle details · ${vehicle.registration_number}`,
     body: (
-      <p className="muted">
-        Copy or correct make, model and fuel type from the RC. Missing details
-        are informational only and never block approval or going online. Fuel
-        type decides whether PUC is required (not required for electric).
-      </p>
+      <div className="stack">
+        <p className="muted">
+          Copy, correct, or confirm make, model and fuel type from the RC.
+          Missing details are informational only and never block approval or
+          going online. Fuel type decides whether PUC is required (not required
+          once Electric is confirmed).
+        </p>
+        {hasUnconfirmed && (
+          <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+            Driver-entered details awaiting confirmation:{" "}
+            {Array.from(unconfirmed).map(label).join(", ")}. Submitting the same
+            value promotes it to admin-confirmed.
+          </p>
+        )}
+      </div>
     ),
     fields: [
-      { name: "make", label: "Make", value: vehicle.make ?? "" },
-      { name: "model", label: "Model", value: vehicle.model ?? "" },
+      {
+        name: "make",
+        label: unconfirmed.has("make")
+          ? "Make (driver-entered · unconfirmed)"
+          : "Make",
+        value: vehicle.make ?? "",
+      },
+      {
+        name: "model",
+        label: unconfirmed.has("model")
+          ? "Model (driver-entered · unconfirmed)"
+          : "Model",
+        value: vehicle.model ?? "",
+      },
       {
         name: "fuel_type",
-        label: "Fuel type",
+        label: unconfirmed.has("fuel_type")
+          ? "Fuel type (driver-entered · unconfirmed)"
+          : "Fuel type",
         value: vehicle.fuel_type ?? "",
         options: [
           { value: "", label: "Choose…" },
@@ -226,9 +258,12 @@ function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
         name: "reason",
         label: "Reason (at least 3 characters)",
         required: true,
+        value: hasUnconfirmed
+          ? "Confirmed driver-entered vehicle details against RC"
+          : "",
       },
     ],
-    submitLabel: "Save details",
+    submitLabel: hasUnconfirmed ? "Confirm & save details" : "Save details",
     submit: async (form) => {
       const reason = String(form.get("reason") || "").trim();
       if (reason.length < 3)
@@ -236,16 +271,28 @@ function vehicleDetailsDialog(actions: Actions, vehicle: Vehicle) {
       const body: Record<string, string> = {};
       for (const name of ["make", "model", "fuel_type"] as const) {
         const value = String(form.get(name) || "").trim();
-        if (value && value !== (vehicle[name] ?? "")) body[name] = value;
+        if (!value) continue;
+        // Allow submitting unchanged values when the field is in unconfirmed_details so backend confirms it.
+        if (value !== (vehicle[name] ?? "") || unconfirmed.has(name)) {
+          body[name] = value;
+        }
       }
       if (Object.keys(body).length === 0)
-        throw new Error("Change at least one of make, model or fuel type.");
+        throw new Error(
+          hasUnconfirmed
+            ? "Fill or confirm at least one of make, model or fuel type."
+            : "Change at least one of make, model or fuel type.",
+        );
       await api(`/admin/vehicles/${vehicle.id}`, {
         method: "PATCH",
         body: JSON.stringify({ ...body, reason }),
       });
       actions.refresh();
-      actions.notify("Vehicle details saved.");
+      actions.notify(
+        hasUnconfirmed
+          ? "Vehicle details confirmed and saved."
+          : "Vehicle details saved.",
+      );
     },
   });
 }
@@ -1000,6 +1047,11 @@ export function DriverReviewPanel({
             <span className={statusPillClass(bank.verification_status)}>
               {label(bank.verification_status)}
             </span>
+            {bank.rejection_reason && (
+              <small className="block text-red-600 dark:text-red-400">
+                {label(bank.rejection_reason)}
+              </small>
+            )}
             {bank.verified_at && (
               <small className="block text-[var(--muted)]">
                 Verified {dateTime(bank.verified_at)}
@@ -1026,6 +1078,7 @@ export function DriverReviewPanel({
               {[
                 vehicleName(vehicle.make, vehicle.model),
                 vehicle.fuel_type && label(vehicle.fuel_type),
+                vehicle.color,
               ]
                 .filter(Boolean)
                 .join(" · ") || "—"}
@@ -1035,6 +1088,14 @@ export function DriverReviewPanel({
                 </small>
               )}
             </div>
+            {vehicle.unconfirmed_details?.length ? (
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge orange>
+                  Unconfirmed:{" "}
+                  {vehicle.unconfirmed_details.map(label).join(", ")}
+                </Badge>
+              </div>
+            ) : null}
             {vehicle.missing_details?.length ? (
               <div className="flex flex-wrap items-center gap-1">
                 <Badge>
@@ -1046,9 +1107,11 @@ export function DriverReviewPanel({
               <TextButton
                 onClick={() => vehicleDetailsDialog(actions, vehicle)}
               >
-                {vehicle.missing_details?.length
-                  ? "Fill details"
-                  : "Edit details"}
+                {vehicle.unconfirmed_details?.length
+                  ? "Confirm details"
+                  : vehicle.missing_details?.length
+                    ? "Fill details"
+                    : "Edit details"}
               </TextButton>
             </div>
           </div>,

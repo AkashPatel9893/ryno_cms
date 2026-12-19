@@ -93,9 +93,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     ready ? [`/admin/order-register?q=${enc}&limit=${LIMIT}`] : [],
     ready && canOrders,
   );
-  const exactOrderRes = useApi<
-    [{ order?: { id: string; order_number: string; status: string } }]
-  >(
+  const exactOrderRes = useApi<[{ id: string; order_number: string }]>(
     looksLikeOrderNumber
       ? [`/admin/orders/by-number/${encodeURIComponent(q.toUpperCase())}`]
       : [],
@@ -144,18 +142,18 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
 
     const orderItems = ordersRes.data?.[0]?.items ?? [];
     const seenOrderIds = new Set(orderItems.map((o) => o.id));
-    const exactOrder = exactOrderRes.data?.[0]?.order;
+    const exactOrder = exactOrderRes.data?.[0];
     const exactOrderResults: Result[] =
-      exactOrder && !seenOrderIds.has(exactOrder.id)
+      exactOrder?.id && !seenOrderIds.has(exactOrder.id)
         ? [
             {
               key: "order-exact-" + exactOrder.id,
               group: "Orders",
               title: exactOrder.order_number,
-              detail: `Exact match (all dates) · ${label(exactOrder.status)}`,
+              detail: "Exact order match (all dates)",
               go: () => {
                 router.push(
-                  `/orders?q=${encodeURIComponent(exactOrder.order_number)}`,
+                  `/orders?order_id=${encodeURIComponent(exactOrder.id)}&q=${encodeURIComponent(exactOrder.order_number)}`,
                 );
                 onClose();
               },
@@ -207,6 +205,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   const active = Math.min(index, Math.max(0, results.length - 1));
   const loadingAny =
     (canOrders && ordersRes.loading) ||
+    (looksLikeOrderNumber && canOrders && exactOrderRes.loading) ||
     (canDrivers && driversRes.loading) ||
     (canCustomers && customersRes.loading);
 

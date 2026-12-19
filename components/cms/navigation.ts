@@ -171,7 +171,12 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         label: "Customers B2C / B2B",
         slug: "customers",
         icon: Building2,
-        requiredPerms: ["customers.manage", "support.manage"],
+        requiredPerms: [
+          "customers.manage",
+          "customers.review",
+          "partners.manage",
+          "support.manage",
+        ],
         usesPeriod: true,
       },
       {
@@ -179,7 +184,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         label: "Marketing",
         slug: "marketing",
         icon: Megaphone,
-        requiredPerms: ["marketing.manage"],
+        requiredPerms: ["marketing.manage", "pricing.manage"],
         usesPeriod: true,
       },
       {
@@ -220,6 +225,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
           "payouts.manage",
           "marketing.manage",
           "payments.manage",
+          "app_versions.manage",
         ],
         usesPeriod: false,
       },
@@ -268,7 +274,8 @@ export const descriptions: Record<Section, string> = {
   Pricing: "Fare cards per vehicle type & zone, surge rules and booking notes.",
   Payments:
     "Money collected, finance statements, payouts, reconciliation and audit trails.",
-  Customers: "Individual customers, business accounts and website enquiries.",
+  Customers:
+    "Individual customers, booking blocks, business accounts and website enquiries.",
   Marketing:
     "Coupons, home banners, creative assets, referrals and app content.",
   Analytics:
@@ -276,7 +283,7 @@ export const descriptions: Record<Section, string> = {
   Incentives:
     "Programmes that pay riders for reaching targets, and perks shown in the app.",
   Settings:
-    "Platform business rules per market and checkout payment method controls.",
+    "Platform business rules per market, checkout payment controls and app version rules.",
   Staff: "Who can sign in to the console, and what each role can do.",
   Audit:
     "Global admin action feed with structured before/after state diff inspection.",

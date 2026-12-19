@@ -17,12 +17,14 @@ export const ALL_PERMISSIONS = [
   "workspace.read",
   "analytics.read",
   "customers.manage",
+  "customers.review",
   "partners.manage",
   "reports.read",
   "data.import",
   "data.export",
   "marketing.manage",
   "safety.manage",
+  "app_versions.manage",
   "staff.manage",
 ] as const;
 

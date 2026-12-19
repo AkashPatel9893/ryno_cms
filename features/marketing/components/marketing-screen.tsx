@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Copy, ExternalLink, Plus } from "lucide-react";
 import {
+  AccessDenied,
   api,
   dateTime,
   label,
@@ -107,43 +108,60 @@ function formatShortDate(iso: string | null): string {
 export function MarketingScreen({ period, actions }: ScreenProps) {
   const { activeMarket, can, loaded } = useWorkspace();
   const canPricing = loaded && can("pricing.manage");
-  const [tab, setTab] = useState<Tab>("Coupons");
-  const summary = useApi<[Summary]>([
-    `/admin/marketing/summary?${scopeQuery(period, activeMarket?.id)}`,
-  ]);
+  const canMarketing = loaded && can("marketing.manage");
+
+  const defaultTab: Tab = canPricing ? "Coupons" : "Campaigns";
+  const [selectedTab, setSelectedTab] = useState<Tab | null>(null);
+  const activeTab: Tab = selectedTab ?? defaultTab;
+
+  const summary = useApi<[Summary]>(
+    [`/admin/marketing/summary?${scopeQuery(period, activeMarket?.id)}`],
+    canMarketing,
+  );
   const s = summary.data?.[0].data;
+
+  if (loaded && !canMarketing && !canPricing) {
+    return (
+      <AccessDenied
+        sectionLabel="Marketing"
+        requiredPerms={["marketing.manage", "pricing.manage"]}
+      />
+    );
+  }
 
   return (
     <div className="orders">
-      <KpiRow
-        items={[
-          {
-            label: "Coupon redemptions",
-            value: s ? number(s.coupon_redemptions) : "…",
-            note: "Discounts applied in the period",
-          },
-          {
-            label: "Live campaigns",
-            value: s ? number(s.live_campaigns) : "…",
-            note: "Banners showing in the apps now",
-          },
-          {
-            label: "Impressions",
-            value: s ? number(s.impressions) : "…",
-            note: "Unique banner views per day",
-          },
-          {
-            label: "Clicks",
-            value: s ? number(s.clicks) : "…",
-            note: "Banner taps in the period",
-          },
-          {
-            label: "Conversions",
-            value: s ? number(s.conversions) : "…",
-            note: "Bookings within 7 days of a click",
-          },
-        ]}
-      />
+      {canMarketing && (
+        <KpiRow
+          items={[
+            {
+              label: "Coupon redemptions",
+              value: s ? number(s.coupon_redemptions) : "…",
+              note: "Discounts applied in the period",
+            },
+            {
+              label: "Live campaigns",
+              value: s ? number(s.live_campaigns) : "…",
+              note: "Banners showing in the apps now",
+            },
+            {
+              label: "Impressions",
+              value: s ? number(s.impressions) : "…",
+              note: "Unique banner views per day",
+            },
+            {
+              label: "Clicks",
+              value: s ? number(s.clicks) : "…",
+              note: "Banner taps in the period",
+            },
+            {
+              label: "Conversions",
+              value: s ? number(s.conversions) : "…",
+              note: "Bookings within 7 days of a click",
+            },
+          ]}
+        />
+      )}
       <div className="orders-tabs">
         <div role="tablist" aria-label="Marketing views">
           {tabs.map((t) => (
@@ -151,29 +169,83 @@ export function MarketingScreen({ period, actions }: ScreenProps) {
               key={t}
               type="button"
               role="tab"
-              aria-selected={tab === t}
-              className={tab === t ? "active" : ""}
-              onClick={() => setTab(t)}
+              aria-selected={activeTab === t}
+              className={activeTab === t ? "active" : ""}
+              onClick={() => setSelectedTab(t)}
             >
               {t}
             </button>
           ))}
         </div>
       </div>
-      {tab === "Coupons" && (
+      {activeTab === "Coupons" && (
         <Coupons actions={actions} canPricing={canPricing} loaded={loaded} />
       )}
-      {tab === "Campaigns" && (
-        <Campaigns
-          actions={actions}
-          asOf={summary.data?.[0].as_of}
-          canPricing={canPricing}
-        />
-      )}
-      {tab === "Creative library" && <Creatives actions={actions} />}
-      {tab === "Referrals" && <Referrals actions={actions} />}
-      {tab === "App content" && <HowItWorks actions={actions} />}
+      {activeTab === "Campaigns" &&
+        (canMarketing ? (
+          <Campaigns
+            actions={actions}
+            asOf={summary.data?.[0].as_of}
+            canPricing={canPricing}
+          />
+        ) : (
+          <MarketingPermissionNotice
+            title="Campaigns"
+            loaded={loaded}
+            actions={actions}
+          />
+        ))}
+      {activeTab === "Creative library" &&
+        (canMarketing ? (
+          <Creatives actions={actions} />
+        ) : (
+          <MarketingPermissionNotice
+            title="Creative library"
+            loaded={loaded}
+            actions={actions}
+          />
+        ))}
+      {activeTab === "Referrals" &&
+        (canMarketing ? (
+          <Referrals actions={actions} />
+        ) : (
+          <MarketingPermissionNotice
+            title="Referrals"
+            loaded={loaded}
+            actions={actions}
+          />
+        ))}
+      {activeTab === "App content" &&
+        (canMarketing ? (
+          <HowItWorks actions={actions} />
+        ) : (
+          <MarketingPermissionNotice
+            title="App content"
+            loaded={loaded}
+            actions={actions}
+          />
+        ))}
     </div>
+  );
+}
+
+function MarketingPermissionNotice({
+  title,
+  loaded,
+  actions,
+}: {
+  title: string;
+  loaded: boolean;
+  actions: Actions;
+}) {
+  if (!loaded) return <LoadState error={null} retry={actions.refresh} />;
+  return (
+    <DashCard title={title} sub="Requires the marketing.manage permission.">
+      <p className="dash-empty orders-empty">
+        Ask a super admin for <code>marketing.manage</code> access to view or
+        manage {title.toLowerCase()}.
+      </p>
+    </DashCard>
   );
 }
 

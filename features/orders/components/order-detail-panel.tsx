@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   api,
+  createIdempotencyKey,
   dateTime,
   download,
   label,
@@ -23,7 +25,11 @@ import {
   reassignDriverDialog,
   redispatchOrderDialog,
 } from "./order-dialogs";
-import { StatusPill } from "./order-status";
+import {
+  statusGroupFor,
+  StatusPill,
+  TERMINAL_ORDER_STATUSES,
+} from "./order-status";
 
 type Stop = {
   id: string;
@@ -104,9 +110,49 @@ type LiveTripDetail = {
 type PaymentRow = {
   id: string;
   purpose: string;
+  payment_method_type?: string | null;
   status: string;
   amount: string;
   refunded_amount: string;
+};
+
+export type PaymentSplit = {
+  total: string;
+  wallet_part: string;
+  cash_part: string;
+  hold_status: string;
+  payment_split_mode: string | null;
+};
+
+type WalletHold = {
+  amount: string;
+  status: string;
+  captured_amount: string | null;
+  released_amount: string;
+  release_reason: string | null;
+  captured_at: string | null;
+  released_at: string | null;
+  created_at: string;
+};
+
+type DeliveryFailure = {
+  reason_code?: string | null;
+  reason: string | null;
+  failed_at: string;
+};
+
+type MyRating = {
+  rating: number;
+  comment: string | null;
+  rated_at: string;
+};
+
+type RefundableLeg = {
+  payment: PaymentRow;
+  paymentDetail: PaymentDetail | null;
+  methodType: string | null;
+  leftPaise: number;
+  openReservingPaise: number;
 };
 
 type RefundRecord = {
@@ -147,10 +193,19 @@ type OrderCancellation = {
 type OrderDetail = {
   order: {
     id: string;
+    order_number?: string;
     status: string;
     payment_timing: string;
     chosen_payment_method?: string;
+    payment_split?: PaymentSplit | null;
+    billing_gstin?: string | null;
+    delivery_failure?: DeliveryFailure | null;
+    my_rating?: MyRating | null;
     currency?: string;
+    quoted_amount?: string;
+    final_amount?: string | null;
+    tip_total?: string | null;
+    assigned_driver_id?: string | null;
     active_trip_id?: string | null;
     picked_up_at?: string | null;
     delivered_at?: string | null;
@@ -168,6 +223,7 @@ type OrderDetail = {
   assignments?: Assignment[];
   trips?: TripSummary[];
   payments: PaymentRow[];
+  wallet_hold?: WalletHold | null;
   admin_actions?: AdminActionEntry[];
 };
 
@@ -194,6 +250,38 @@ const OPEN_RESERVING_STATUSES = new Set([
   "FAILED",
   "NEEDS_ATTENTION",
 ]);
+
+const PAYMENT_WAIT_ORDER_STATUSES = new Set([
+  "AWAITING_PAYMENT",
+  "PAYMENT_PENDING",
+]);
+const PENDING_PAYMENT_STATUSES = new Set(["CREATED", "PENDING"]);
+const TERMINAL_TRIP_STATUSES = new Set(["DELIVERED", "CANCELLED", "FAILED"]);
+const PAYMENT_POLL_MS = 5_000;
+const ACTIVE_POLL_MS = 10_000;
+
+/**
+ * Live polling cadence for an open order detail panel:
+ * - 5s while waiting on payment settlement (order awaiting/pending payment or any CREATED/PENDING payment leg)
+ * - 10s while the order is otherwise active / in-progress
+ * - disabled (`undefined`) once terminal with no pending payments
+ */
+function orderDetailPollMs(
+  order: Order,
+  detail?: OrderDetail,
+): number | undefined {
+  const status = detail?.order.status ?? order.status;
+  const hasPendingPayment = (detail?.payments ?? []).some((p) =>
+    PENDING_PAYMENT_STATUSES.has(p.status),
+  );
+  if (PAYMENT_WAIT_ORDER_STATUSES.has(status) || hasPendingPayment) {
+    return PAYMENT_POLL_MS;
+  }
+  if (!TERMINAL_ORDER_STATUSES.has(status)) {
+    return ACTIVE_POLL_MS;
+  }
+  return undefined;
+}
 
 function formatDuration(totalSeconds: number) {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -223,44 +311,180 @@ export function OrderDetailPanel({
   order,
   actions,
   onAudit,
+  onLiveChange,
 }: {
   order: Order;
   actions: Actions;
   onAudit: () => void;
+  onLiveChange?: () => void;
 }) {
   const { loaded, can, activeMarket } = useWorkspace();
   const currency = order.fare.currency || activeMarket?.currency || "INR";
   const tz = activeMarket?.timezone || "Asia/Kolkata";
 
-  const state = useApi<[OrderDetail]>([`/admin/orders/${order.id}`]);
+  const state = useApi<[OrderDetail]>(
+    [`/admin/orders/${order.id}`],
+    true,
+    (data) => orderDetailPollMs(order, data?.[0]),
+  );
   const canDrivers = loaded && can("drivers.manage");
   const canOrders = !loaded || can("orders.manage");
   const canDispatch = !loaded || can("dispatch.manage");
   const canPaymentsRead = loaded && can("payments.read");
   const canRefund = !loaded || can("payments.refund");
 
-  const driver = useApi<[Driver]>(
-    [`/admin/drivers/${order.assigned_driver_id}`],
-    Boolean(order.assigned_driver_id) &&
-      !order.assigned_driver_name &&
-      canDrivers,
-  );
   const detail = state.data?.[0];
+  const effectiveStatus = detail?.order.status ?? order.status;
+  const effectiveStatusGroup = detail?.order.status
+    ? statusGroupFor(detail.order.status)
+    : order.status_group;
+  const effectiveDriverId =
+    detail?.order.assigned_driver_id !== undefined
+      ? detail.order.assigned_driver_id
+      : order.assigned_driver_id;
+  const knownDriverName =
+    effectiveDriverId && effectiveDriverId === order.assigned_driver_id
+      ? order.assigned_driver_name
+      : null;
+
+  const driver = useApi<[Driver]>(
+    effectiveDriverId ? [`/admin/drivers/${effectiveDriverId}`] : [],
+    Boolean(effectiveDriverId) && !knownDriverName && canDrivers,
+  );
   const d = driver.data?.[0];
+
+  const terminal = TERMINAL_ORDER_STATUSES.has(effectiveStatus);
+  const pollMs = orderDetailPollMs(order, detail);
 
   const activeTripId =
     detail?.order.active_trip_id ?? detail?.trips?.at(-1)?.id ?? null;
-  const terminal = ["DELIVERED", "CANCELLED", "FAILED"].includes(
-    order.status_group,
+  const latestTrip = activeTripId
+    ? (detail?.trips?.find((t) => t.id === activeTripId) ??
+      detail?.trips?.at(-1) ??
+      null)
+    : null;
+  const hasActiveTrip = Boolean(
+    activeTripId &&
+    (!terminal ||
+      Boolean(detail?.order.active_trip_id) ||
+      (latestTrip != null && !TERMINAL_TRIP_STATUSES.has(latestTrip.status))),
   );
+  const tripPollMs = hasActiveTrip ? pollMs : undefined;
 
   // Fetch live trip execution timestamps & waiting timers whenever a trip exists.
   const tripState = useApi<[LiveTripDetail]>(
     activeTripId ? [`/trips/${activeTripId}`] : [],
     Boolean(activeTripId) && canOrders,
-    terminal ? undefined : 15_000,
+    tripPollMs,
   );
   const liveTrip = tripState.data?.[0] ?? null;
+
+  // If the order detail poll catches a trip status change (e.g. settled -> DELIVERED), refresh trip once.
+  const syncedTripStatus = latestTrip?.status ?? null;
+  const { refetch: refetchTrip } = tripState;
+  const lastSyncedTripRef = useRef("");
+  useEffect(() => {
+    if (
+      !activeTripId ||
+      !canOrders ||
+      !syncedTripStatus ||
+      !liveTrip ||
+      liveTrip.id !== activeTripId ||
+      liveTrip.status === syncedTripStatus
+    ) {
+      return;
+    }
+    const syncKey = `${activeTripId}:${syncedTripStatus}`;
+    if (lastSyncedTripRef.current === syncKey) return;
+    lastSyncedTripRef.current = syncKey;
+    void refetchTrip();
+  }, [activeTripId, canOrders, syncedTripStatus, liveTrip, refetchTrip]);
+
+  // Notify parent list when a live poll observes a status or payment transition on the same order.
+  const detailSnapshotKey = detail
+    ? `${detail.order.status}|${detail.order.payment.status}|${detail.order.assigned_driver_id ?? ""}|${detail.payments.map((p) => `${p.id}:${p.status}`).join(",")}`
+    : "";
+  const prevDetailSnapshotRef = useRef<{ orderId: string; key: string } | null>(
+    null,
+  );
+  const onLiveChangeRef = useRef(onLiveChange);
+  useEffect(() => {
+    onLiveChangeRef.current = onLiveChange;
+  }, [onLiveChange]);
+  useEffect(() => {
+    if (!detailSnapshotKey) return;
+    const prev = prevDetailSnapshotRef.current;
+    if (prev && prev.orderId === order.id && prev.key !== detailSnapshotKey) {
+      onLiveChangeRef.current?.();
+    }
+    prevDetailSnapshotRef.current = {
+      orderId: order.id,
+      key: detailSnapshotKey,
+    };
+  }, [detailSnapshotKey, order.id]);
+
+  const effectivePayment: Order["payment"] = useMemo(() => {
+    const dp = detail?.order.payment;
+    if (!dp) return order.payment;
+    const latestPaymentRow = detail.payments.at(-1);
+    const liveGatewayStatus =
+      detail.payments.some((p) => p.status === "REFUNDED") &&
+      detail.payments.every(
+        (p) =>
+          p.status === "REFUNDED" ||
+          p.status === "FAILED" ||
+          p.status === "CANCELLED",
+      )
+        ? "REFUNDED"
+        : detail.payments.some(
+              (p) =>
+                p.status === "PARTIALLY_REFUNDED" || p.status === "REFUNDED",
+            )
+          ? "PARTIALLY_REFUNDED"
+          : (latestPaymentRow?.status ?? order.payment.gateway_status);
+    return {
+      ...order.payment,
+      method: dp.method ?? order.payment.method,
+      timing: detail.order.payment_timing || order.payment.timing,
+      status: dp.status || order.payment.status,
+      gateway_status: liveGatewayStatus,
+      paid_at: dp.paid_at ?? order.payment.paid_at,
+    };
+  }, [detail, order.payment]);
+
+  const effectiveOrder: Order = useMemo(
+    () => ({
+      ...order,
+      status: effectiveStatus,
+      status_group: effectiveStatusGroup,
+      assigned_driver_id: effectiveDriverId,
+      assigned_driver_name: knownDriverName,
+      fare: {
+        ...order.fare,
+        quoted_amount: detail?.order.quoted_amount ?? order.fare.quoted_amount,
+        final_amount:
+          detail?.order.final_amount !== undefined
+            ? detail.order.final_amount
+            : order.fare.final_amount,
+        tip_total:
+          detail?.order.tip_total !== undefined
+            ? detail.order.tip_total
+            : order.fare.tip_total,
+      },
+      payment: effectivePayment,
+    }),
+    [
+      order,
+      detail,
+      effectiveStatus,
+      effectiveStatusGroup,
+      effectiveDriverId,
+      knownDriverName,
+      effectivePayment,
+    ],
+  );
+
+  const refreshing = state.fetching || tripState.fetching;
 
   const hasLiveWaiting = Boolean(
     liveTrip?.stops.some((s) => s.waiting_started_at && !s.waiting_ended_at),
@@ -290,21 +514,21 @@ export function OrderDetailPanel({
 
   const [expandedActionId, setExpandedActionId] = useState<string | null>(null);
 
-  const driverName = !order.assigned_driver_id
+  const driverName = !effectiveDriverId
     ? "Not assigned"
-    : order.assigned_driver_name
-      ? order.assigned_driver_name
+    : knownDriverName
+      ? knownDriverName
       : d
         ? [d.first_name, d.last_name].filter(Boolean).join(" ") ||
           d.driver_number ||
           "Assigned"
         : canDrivers
           ? "Loading…"
-          : `Driver ${order.assigned_driver_id.slice(0, 8)}`;
+          : `Driver ${effectiveDriverId.slice(0, 8)}`;
 
   // Assignments and trips carry only ids; the assigned driver's name is known, so use it.
   const driverLabel = (id: string) =>
-    id === order.assigned_driver_id && driverName !== "Loading…"
+    id === effectiveDriverId && driverName !== "Loading…"
       ? driverName
       : `Driver ${id.slice(0, 8)}`;
 
@@ -323,28 +547,34 @@ export function OrderDetailPanel({
 
   // P0 Reassign Guard: backend strictly allows DRIVER_ASSIGNED / DRIVER_ARRIVED_AT_PICKUP (CONFIRMED), never ACTIVE.
   const canReassign =
-    order.status_group === "CONFIRMED" &&
-    (order.status === "DRIVER_ASSIGNED" ||
-      order.status === "DRIVER_ARRIVED_AT_PICKUP");
+    effectiveStatusGroup === "CONFIRMED" &&
+    (effectiveStatus === "DRIVER_ASSIGNED" ||
+      effectiveStatus === "DRIVER_ARRIVED_AT_PICKUP");
   const canRedispatch =
-    (order.status_group === "UNASSIGNED" && canDispatch) ||
+    (effectiveStatusGroup === "UNASSIGNED" && canDispatch) ||
     (canReassign && canOrders);
 
-  // P0 Partial Refund & Cash Guard
+  // P0 Partial Refund, Multi-Leg & Cash Guard (PR #34 §16.3)
   const refundInfo = (() => {
     if (!detail) return null;
     const isOrderCash =
-      order.payment.method === "CASH" ||
+      effectivePayment.method === "CASH" ||
       detail.order.payment.method === "CASH" ||
       detail.order.payment.paid_via === "cash";
 
     let sawCashPayment = false;
+    const legs: RefundableLeg[] = [];
     for (const p of paidPayments) {
       const pd = paymentDetailById.get(p.id);
+      const methodType =
+        pd?.payment_method_type ?? p.payment_method_type ?? null;
       const isCash =
-        pd?.payment_method_type === "CASH" ||
+        methodType === "CASH" ||
         pd?.provider === "cash" ||
-        (!pd && isOrderCash);
+        (!methodType &&
+          !pd &&
+          p.purpose !== "ORDER_WALLET_PART" &&
+          isOrderCash);
       if (isCash) {
         sawCashPayment = true;
         continue;
@@ -362,16 +592,24 @@ export function OrderDetailPanel({
         0,
         totalPaise - refundedPaise - openReservingPaise,
       );
-      return {
-        kind: "online" as const,
+      legs.push({
         payment: p,
         paymentDetail: pd ?? null,
+        methodType,
         leftPaise,
         openReservingPaise,
+      });
+    }
+
+    if (legs.length > 0) {
+      return {
+        kind: "online" as const,
+        legs,
+        hasCashLeg: sawCashPayment,
       };
     }
 
-    if (sawCashPayment || (isOrderCash && order.payment.status === "PAID")) {
+    if (sawCashPayment || (isOrderCash && effectivePayment.status === "PAID")) {
       return { kind: "cash" as const };
     }
     return null;
@@ -382,13 +620,39 @@ export function OrderDetailPanel({
   const trips = detail?.trips ?? [];
   const adminActions = detail?.admin_actions ?? [];
   const cancellation = detail?.order.cancellation ?? null;
+  const paymentSplit = detail?.order.payment_split ?? null;
+  const walletHold = detail?.wallet_hold ?? null;
+  const deliveryFailure = detail?.order.delivery_failure ?? null;
+  const myRating = detail?.order.my_rating ?? null;
+  const billingGstin = detail?.order.billing_gstin ?? null;
 
   return (
     <div className="order-side">
       <DashCard
         title={order.order_number}
-        sub={`Status: ${label(order.status)}`}
-        action={<StatusPill group={order.status_group} />}
+        sub={`Status: ${label(effectiveStatus)}`}
+        action={
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {pollMs != null && (
+              <span
+                className="order-pill good"
+                title={`Auto-refreshing every ${pollMs / 1000}s`}
+              >
+                <span
+                  className="live-dot motion-safe:animate-pulse"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    background: "currentColor",
+                  }}
+                  aria-hidden="true"
+                />
+                Live · updating
+              </span>
+            )}
+            <StatusPill group={effectiveStatusGroup} />
+          </div>
+        }
       >
         <dl className="order-facts">
           <dt>Booked</dt>
@@ -422,34 +686,36 @@ export function OrderDetailPanel({
           <dt>Fare</dt>
           <dd>
             {rupees(
-              order.fare.final_amount ?? order.fare.quoted_amount,
+              effectiveOrder.fare.final_amount ??
+                effectiveOrder.fare.quoted_amount,
               currency,
             )}
-            {order.fare.final_amount &&
-              order.fare.final_amount !== order.fare.quoted_amount && (
+            {effectiveOrder.fare.final_amount &&
+              effectiveOrder.fare.final_amount !==
+                effectiveOrder.fare.quoted_amount && (
                 <small>
-                  Quoted {rupees(order.fare.quoted_amount, currency)}
+                  Quoted {rupees(effectiveOrder.fare.quoted_amount, currency)}
                 </small>
               )}
-            {order.is_priority && (
+            {effectiveOrder.is_priority && (
               <small>
                 Priority booking
-                {Number(order.fare.priority_amount) > 0
-                  ? ` · +${rupees(order.fare.priority_amount, currency)} in base fare`
+                {Number(effectiveOrder.fare.priority_amount) > 0
+                  ? ` · +${rupees(effectiveOrder.fare.priority_amount, currency)} in base fare`
                   : ""}
               </small>
             )}
-            {Number(order.fare.tip_total) > 0 && (
+            {Number(effectiveOrder.fare.tip_total) > 0 && (
               <small>
-                Customer tip {rupees(order.fare.tip_total, currency)}
+                Customer tip {rupees(effectiveOrder.fare.tip_total, currency)}
               </small>
             )}
           </dd>
           <dt>Payment</dt>
           <dd>
-            {paymentLabel(order)}
+            {paymentLabel(effectiveOrder, paymentSplit)}
             <small>
-              {order.payment.timing === "POST_DELIVERY"
+              {effectiveOrder.payment.timing === "POST_DELIVERY"
                 ? "Pay after delivery"
                 : "Pay before dispatch"}
               {detail?.order.chosen_payment_method
@@ -457,14 +723,30 @@ export function OrderDetailPanel({
                 : ""}
             </small>
           </dd>
+          {billingGstin && (
+            <>
+              <dt>Billing GSTIN</dt>
+              <dd className="font-mono text-xs">{billingGstin}</dd>
+            </>
+          )}
+          {myRating && (
+            <>
+              <dt>Customer rating</dt>
+              <dd>
+                <strong>{myRating.rating} / 5 ★</strong>
+                {myRating.comment ? <small>{myRating.comment}</small> : null}
+                <small>Rated {dateTime(myRating.rated_at, tz)}</small>
+              </dd>
+            </>
+          )}
         </dl>
 
         <div className="order-actions">
-          {order.status_group === "UNASSIGNED" && canOrders && (
+          {effectiveStatusGroup === "UNASSIGNED" && canOrders && (
             <button
               type="button"
               className="dash-button"
-              onClick={() => assignDriverDialog(actions, order)}
+              onClick={() => assignDriverDialog(actions, effectiveOrder)}
             >
               Assign
             </button>
@@ -473,7 +755,7 @@ export function OrderDetailPanel({
             <button
               type="button"
               className="dash-button"
-              onClick={() => reassignDriverDialog(actions, order)}
+              onClick={() => reassignDriverDialog(actions, effectiveOrder)}
             >
               Reassign
             </button>
@@ -482,7 +764,7 @@ export function OrderDetailPanel({
             <button
               type="button"
               className="dash-button"
-              onClick={() => redispatchOrderDialog(actions, order)}
+              onClick={() => redispatchOrderDialog(actions, effectiveOrder)}
             >
               Re-dispatch
             </button>
@@ -491,12 +773,12 @@ export function OrderDetailPanel({
             <button
               type="button"
               className="dash-button"
-              onClick={() => cancelOrderDialog(actions, order)}
+              onClick={() => cancelOrderDialog(actions, effectiveOrder)}
             >
               Cancel order
             </button>
           )}
-          {order.status_group === "DELIVERED" && canOrders && (
+          {effectiveStatusGroup === "DELIVERED" && canOrders && (
             <button
               type="button"
               className="dash-button"
@@ -521,6 +803,20 @@ export function OrderDetailPanel({
           <button type="button" className="dash-button" onClick={onAudit}>
             Audit
           </button>
+          <button
+            type="button"
+            className="dash-button inline-flex items-center gap-1.5"
+            onClick={actions.refresh}
+            disabled={refreshing}
+            aria-busy={refreshing}
+          >
+            <RefreshCw
+              size={13}
+              aria-hidden="true"
+              className={refreshing ? "motion-safe:animate-spin" : undefined}
+            />
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
         </div>
       </DashCard>
 
@@ -538,6 +834,159 @@ export function OrderDetailPanel({
             <dt>Cancelled at</dt>
             <dd>{dateTime(cancellation.cancelled_at, tz)}</dd>
           </dl>
+        </DashCard>
+      )}
+
+      {deliveryFailure && (
+        <DashCard title="Delivery failure">
+          <dl className="order-facts">
+            <dt>Reason</dt>
+            <dd>
+              {deliveryFailure.reason ||
+                (deliveryFailure.reason_code
+                  ? label(deliveryFailure.reason_code)
+                  : "—")}
+            </dd>
+            {deliveryFailure.reason_code && deliveryFailure.reason && (
+              <>
+                <dt>Code</dt>
+                <dd>{label(deliveryFailure.reason_code)}</dd>
+              </>
+            )}
+            <dt>Failed at</dt>
+            <dd>{dateTime(deliveryFailure.failed_at, tz)}</dd>
+          </dl>
+        </DashCard>
+      )}
+
+      {(paymentSplit || walletHold) && (
+        <DashCard
+          title="Payment split & wallet hold"
+          action={
+            walletHold ? (
+              <span className={"order-pill " + holdTone(walletHold.status)}>
+                {label(walletHold.status)}
+              </span>
+            ) : paymentSplit ? (
+              <span
+                className={"order-pill " + holdTone(paymentSplit.hold_status)}
+              >
+                {label(paymentSplit.hold_status)}
+              </span>
+            ) : undefined
+          }
+        >
+          <dl className="order-facts">
+            {paymentSplit && (
+              <>
+                <dt>Split mode</dt>
+                <dd>
+                  {paymentSplit.payment_split_mode === "wallet"
+                    ? "RYNO Wallet (full fare)"
+                    : paymentSplit.payment_split_mode === "split"
+                      ? "Wallet + remainder on delivery"
+                      : "Hold released"}
+                </dd>
+                <dt>Total fare</dt>
+                <dd>{rupees(paymentSplit.total, currency)}</dd>
+                <dt>Wallet part</dt>
+                <dd>{rupees(paymentSplit.wallet_part, currency)}</dd>
+                <dt>Remainder part</dt>
+                <dd>{rupees(paymentSplit.cash_part, currency)}</dd>
+              </>
+            )}
+            {walletHold && (
+              <>
+                <dt>Wallet held</dt>
+                <dd>
+                  {rupees(walletHold.amount, currency)}
+                  <small>Held {dateTime(walletHold.created_at, tz)}</small>
+                </dd>
+                {walletHold.captured_amount != null && (
+                  <>
+                    <dt>Captured</dt>
+                    <dd>
+                      {rupees(walletHold.captured_amount, currency)}
+                      {walletHold.captured_at && (
+                        <small>{dateTime(walletHold.captured_at, tz)}</small>
+                      )}
+                    </dd>
+                  </>
+                )}
+                {Number(walletHold.released_amount) > 0 && (
+                  <>
+                    <dt>Released</dt>
+                    <dd>
+                      {rupees(walletHold.released_amount, currency)}
+                      {walletHold.release_reason && (
+                        <small>{label(walletHold.release_reason)}</small>
+                      )}
+                      {walletHold.released_at && (
+                        <small>{dateTime(walletHold.released_at, tz)}</small>
+                      )}
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
+          </dl>
+        </DashCard>
+      )}
+
+      {detail && detail.payments.length > 0 && (
+        <DashCard
+          title="Payment legs"
+          sub={`${detail.payments.length} payment record${detail.payments.length === 1 ? "" : "s"}`}
+        >
+          <div className="orders-table-wrap">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Purpose</th>
+                  <th>Method</th>
+                  <th>Amount</th>
+                  <th>Refunded</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.payments.map((p) => {
+                  const pd = paymentDetailById.get(p.id);
+                  const methodType =
+                    p.payment_method_type ?? pd?.payment_method_type ?? null;
+                  return (
+                    <tr key={p.id}>
+                      <td>{paymentPurposeLabel(p.purpose)}</td>
+                      <td>
+                        {methodType === "WALLET"
+                          ? "RYNO Wallet"
+                          : methodType
+                            ? label(methodType)
+                            : "—"}
+                      </td>
+                      <td className="orders-num">
+                        {rupees(p.amount, currency)}
+                      </td>
+                      <td className="orders-num">
+                        {Number(p.refunded_amount) > 0
+                          ? rupees(p.refunded_amount, currency)
+                          : "—"}
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "order-pill " + paymentStatusTone(p.status)
+                          }
+                        >
+                          {label(p.status)}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </DashCard>
       )}
 
@@ -845,11 +1294,11 @@ export function OrderDetailPanel({
 
       {canRefund && refundInfo?.kind === "online" && (
         <RefundCard
-          key={`${refundInfo.payment.id}:${refundInfo.leftPaise}`}
-          payment={refundInfo.payment}
-          paymentDetail={refundInfo.paymentDetail}
-          leftPaise={refundInfo.leftPaise}
-          openReservingPaise={refundInfo.openReservingPaise}
+          key={refundInfo.legs
+            .map((l) => `${l.payment.id}:${l.leftPaise}`)
+            .join("|")}
+          legs={refundInfo.legs}
+          hasCashLeg={refundInfo.hasCashLeg}
           currency={currency}
           actions={actions}
           orderId={order.id}
@@ -860,11 +1309,73 @@ export function OrderDetailPanel({
   );
 }
 
-function paymentLabel(order: Order) {
+function holdTone(status: string) {
+  if (status === "CAPTURED") return "good";
+  if (status === "HELD") return "live";
+  return "wait";
+}
+
+function paymentStatusTone(status: string) {
+  if (status === "SUCCESS") return "good";
+  if (status === "PARTIALLY_REFUNDED" || status === "REFUNDED") return "wait";
+  if (status === "FAILED" || status === "CANCELLED") return "bad";
+  return "live";
+}
+
+function paymentPurposeLabel(purpose: string) {
+  if (purpose === "ORDER_WALLET_PART") return "Wallet part";
+  if (purpose === "ORDER_POSTPAYMENT") return "Post-delivery";
+  if (purpose === "ORDER_PREPAYMENT") return "Prepayment";
+  return label(purpose);
+}
+
+/**
+ * Formats an order's payment method across wallet-only, wallet+remainder split, and standard orders
+ * so 100%-wallet bookings never appear as "—" or "No method yet" (PR #34 §16.3).
+ */
+export function formatOrderPaymentMethod(
+  payment: Order["payment"],
+  paymentSplit?: PaymentSplit | null,
+): string | null {
+  const walletPart = Number(
+    paymentSplit?.wallet_part ?? payment.wallet_part ?? 0,
+  );
+  const cashPart =
+    paymentSplit != null
+      ? Number(paymentSplit.cash_part)
+      : payment.cash_part != null
+        ? Number(payment.cash_part)
+        : null;
+  const rawMethod =
+    payment.method && payment.method !== "NONE" ? payment.method : null;
+
+  if (walletPart > 0) {
+    if (
+      paymentSplit?.payment_split_mode === "wallet" ||
+      (!rawMethod && (cashPart == null || cashPart <= 0))
+    ) {
+      return "RYNO Wallet";
+    }
+    if (rawMethod) {
+      return rawMethod === "WALLET"
+        ? "RYNO Wallet"
+        : `Wallet + ${label(rawMethod)}`;
+    }
+    if (cashPart != null && cashPart > 0) {
+      return "Wallet + Cash";
+    }
+    return "RYNO Wallet";
+  }
+
+  if (rawMethod) {
+    return rawMethod === "WALLET" ? "RYNO Wallet" : label(rawMethod);
+  }
+  return null;
+}
+
+function paymentLabel(order: Order, paymentSplit?: PaymentSplit | null) {
   const method =
-    !order.payment.method || order.payment.method === "NONE"
-      ? "No method yet"
-      : order.payment.method;
+    formatOrderPaymentMethod(order.payment, paymentSplit) ?? "No method yet";
   if (order.payment.gateway_status === "REFUNDED")
     return `Refunded · ${method}`;
   if (order.payment.gateway_status === "PARTIALLY_REFUNDED")
@@ -872,37 +1383,70 @@ function paymentLabel(order: Order) {
   return `${label(order.payment.status)} · ${method}`;
 }
 
-/** Full or partial refund of one captured online payment, subtracting processed & open reserving refunds. */
+/**
+ * Full or partial refund across one or more non-cash payment legs (e.g. WALLET + UPI),
+ * guaranteeing the displayed button amount always matches the exact backend refund scope.
+ */
 function RefundCard({
-  payment,
-  paymentDetail,
-  leftPaise,
-  openReservingPaise,
+  legs,
+  hasCashLeg,
   currency,
   actions,
   orderId,
   orderNumber,
 }: {
-  payment: PaymentRow;
-  paymentDetail: PaymentDetail | null;
-  leftPaise: number;
-  openReservingPaise: number;
+  legs: RefundableLeg[];
+  hasCashLeg: boolean;
   currency: string;
   actions: Actions;
   orderId: string;
   orderNumber: string;
 }) {
-  const left = leftPaise / 100;
-  const openReserving = openReservingPaise / 100;
+  const isMultiLeg = legs.length > 1;
+  const totalLeftPaise = legs.reduce((s, l) => s + l.leftPaise, 0);
+  const totalCapturedPaise = legs.reduce(
+    (s, l) => s + toPaise(l.payment.amount),
+    0,
+  );
+  const totalRefundedPaise = legs.reduce(
+    (s, l) => s + toPaise(l.payment.refunded_amount),
+    0,
+  );
+  const totalOpenReservingPaise = legs.reduce(
+    (s, l) => s + l.openReservingPaise,
+    0,
+  );
+
+  const [targetId, setTargetId] = useState<string>(() =>
+    isMultiLeg ? "ALL" : legs[0].payment.id,
+  );
+  const selectedLeg =
+    targetId === "ALL"
+      ? null
+      : (legs.find((l) => l.payment.id === targetId) ?? legs[0]);
+
+  const activeLeftPaise =
+    targetId === "ALL" ? totalLeftPaise : (selectedLeg?.leftPaise ?? 0);
+  const activeOpenReservingPaise =
+    targetId === "ALL"
+      ? totalOpenReservingPaise
+      : (selectedLeg?.openReservingPaise ?? 0);
+  const left = activeLeftPaise / 100;
+  const openReserving = activeOpenReservingPaise / 100;
+
   const [mode, setMode] = useState<"full" | "partial">("full");
-  const [amount, setAmount] = useState(left.toFixed(2));
+  const [amount, setAmount] = useState((activeLeftPaise / 100).toFixed(2));
   const [reasonChoice, setReasonChoice] = useState(PRESET_REASONS[0]);
   const [customReason, setCustomReason] = useState("");
   const [destination, setDestination] = useState<"" | "SOURCE" | "WALLET">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // One key per refund attempt: a retry after a network error can't create a second refund.
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState(() => createIdempotencyKey());
+
+  // Multi-leg specific-leg selection OR explicit destination override uses POST /payments/{id}/refunds.
+  const usePaymentEndpoint =
+    (isMultiLeg && targetId !== "ALL") || Boolean(destination && selectedLeg);
 
   const parsedAmount = mode === "full" ? left : Number(amount);
   const roundedPaise =
@@ -912,38 +1456,126 @@ function RefundCard({
   const formattedValue = (roundedPaise / 100).toFixed(2);
   const amountInvalid =
     roundedPaise < 1 ||
-    roundedPaise > leftPaise ||
+    roundedPaise > activeLeftPaise ||
     Number(formattedValue) > Number(left.toFixed(2));
 
   const effectiveReason =
     reasonChoice === CUSTOM_REASON
       ? customReason.trim()
       : `${reasonChoice} (${orderNumber})`;
-  const maxReasonLen = destination ? 255 : 500;
+  const maxReasonLen = usePaymentEndpoint ? 255 : 500;
   const reasonInvalid =
     effectiveReason.length < 3 || effectiveReason.length > maxReasonLen;
-  const invalid = leftPaise <= 0 || amountInvalid || reasonInvalid;
+  const invalid = activeLeftPaise <= 0 || amountInvalid || reasonInvalid;
 
   const subParts = [
-    `${rupees(left.toFixed(2), currency)} refundable of ${rupees(payment.amount, currency)}`,
+    `${rupees((totalLeftPaise / 100).toFixed(2), currency)} refundable of ${rupees((totalCapturedPaise / 100).toFixed(2), currency)}`,
   ];
-  if (Number(payment.refunded_amount) > 0) {
+  if (totalRefundedPaise > 0) {
     subParts.push(
-      `${rupees(payment.refunded_amount, currency)} already refunded`,
+      `${rupees((totalRefundedPaise / 100).toFixed(2), currency)} already refunded`,
     );
   }
-  if (openReservingPaise > 0) {
+  if (totalOpenReservingPaise > 0) {
     subParts.push(
-      `${rupees(openReserving.toFixed(2), currency)} reserved in open refunds`,
+      `${rupees((totalOpenReservingPaise / 100).toFixed(2), currency)} reserved in open refunds`,
     );
+  }
+
+  const allExistingRefunds =
+    targetId === "ALL"
+      ? legs.flatMap((l) => l.paymentDetail?.refunds ?? [])
+      : (selectedLeg?.paymentDetail?.refunds ?? []);
+
+  function selectTarget(nextId: string) {
+    setTargetId(nextId);
+    const nextLeftPaise =
+      nextId === "ALL"
+        ? totalLeftPaise
+        : (legs.find((l) => l.payment.id === nextId)?.leftPaise ?? 0);
+    setMode("full");
+    setAmount((nextLeftPaise / 100).toFixed(2));
+    if (nextId === "ALL") setDestination("");
+    setError("");
+    setKey(createIdempotencyKey());
   }
 
   return (
     <DashCard title="Refund" sub={subParts.join(" · ")}>
-      {leftPaise <= 0 ? (
+      {hasCashLeg && (
+        <p className="drivers-hint mb-2">
+          Cash collected by the driver is refunded offline; only non-cash
+          payment legs can be refunded here.
+        </p>
+      )}
+
+      {isMultiLeg && (
+        <div className="mb-3 space-y-2 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-2.5 text-xs">
+          <div className="font-semibold text-[var(--ink)]">
+            Split non-cash legs ({legs.length})
+          </div>
+          <ul className="m-0 list-none space-y-1 p-0">
+            {legs.map((leg) => {
+              const methodLabel =
+                leg.methodType === "WALLET"
+                  ? "RYNO Wallet"
+                  : leg.methodType
+                    ? label(leg.methodType)
+                    : "Online";
+              return (
+                <li
+                  key={leg.payment.id}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    <strong>{paymentPurposeLabel(leg.payment.purpose)}</strong>{" "}
+                    ({methodLabel})
+                  </span>
+                  <span className="font-mono">
+                    {rupees((leg.leftPaise / 100).toFixed(2), currency)} left /{" "}
+                    {rupees(leg.payment.amount, currency)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <label className="flex flex-col gap-1 pt-1">
+            <span className="text-[var(--muted)]">Refund scope</span>
+            <select
+              aria-label="Refund scope"
+              value={targetId}
+              disabled={busy}
+              onChange={(e) => selectTarget(e.target.value)}
+            >
+              <option value="ALL">
+                All non-cash legs (
+                {rupees((totalLeftPaise / 100).toFixed(2), currency)})
+              </option>
+              {legs.map((leg) => {
+                const methodLabel =
+                  leg.methodType === "WALLET"
+                    ? "RYNO Wallet"
+                    : leg.methodType
+                      ? label(leg.methodType)
+                      : "Online";
+                return (
+                  <option key={leg.payment.id} value={leg.payment.id}>
+                    {paymentPurposeLabel(leg.payment.purpose)} ({methodLabel}) ·{" "}
+                    {rupees((leg.leftPaise / 100).toFixed(2), currency)}{" "}
+                    refundable
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {activeLeftPaise <= 0 ? (
         <p className="dash-empty">
-          No refundable balance remaining.
-          {openReservingPaise > 0
+          No refundable balance remaining
+          {isMultiLeg && targetId !== "ALL" ? " on this payment leg" : ""}.
+          {activeOpenReservingPaise > 0
             ? ` ${rupees(openReserving.toFixed(2), currency)} is currently reserved by open refunds (manage in Orders → Refunds).`
             : ""}
         </p>
@@ -1010,7 +1642,8 @@ function RefundCard({
             <label style={{ gridColumn: "1 / -1" }}>
               <span>Destination</span>
               <select
-                value={destination}
+                value={targetId === "ALL" ? "" : destination}
+                disabled={busy || targetId === "ALL"}
                 onChange={(e) =>
                   setDestination(e.target.value as "" | "SOURCE" | "WALLET")
                 }
@@ -1019,14 +1652,19 @@ function RefundCard({
                 <option value="SOURCE">Original payment source (SOURCE)</option>
                 <option value="WALLET">Customer RYNO wallet (WALLET)</option>
               </select>
+              {targetId === "ALL" && (
+                <small className="drivers-hint">
+                  Pick a single payment leg above to override destination.
+                </small>
+              )}
             </label>
           </div>
 
-          {paymentDetail?.refunds && paymentDetail.refunds.length > 0 && (
+          {allExistingRefunds.length > 0 && (
             <div className="mt-2">
               <small>
-                Existing refunds on this payment:{" "}
-                {paymentDetail.refunds
+                Existing refunds:{" "}
+                {allExistingRefunds
                   .map(
                     (r) =>
                       `${rupees(r.amount, r.currency)} (${label(r.status)})`,
@@ -1050,9 +1688,9 @@ function RefundCard({
               setBusy(true);
               setError("");
               try {
-                if (destination) {
+                if (usePaymentEndpoint && selectedLeg) {
                   const res = await api<RefundRecord>(
-                    `/payments/${payment.id}/refunds`,
+                    `/payments/${selectedLeg.payment.id}/refunds`,
                     {
                       method: "POST",
                       headers: { "Idempotency-Key": key },
@@ -1061,16 +1699,19 @@ function RefundCard({
                           ? { amount: formattedValue }
                           : {}),
                         reason: effectiveReason,
-                        destination,
+                        ...(destination ? { destination } : {}),
                       }),
                     },
                   );
-                  setKey(crypto.randomUUID());
+                  setKey(createIdempotencyKey());
                   actions.refresh();
+                  const destText = destination
+                    ? ` to ${label(destination)}`
+                    : "";
                   actions.notify(
                     res.status === "PENDING_APPROVAL"
-                      ? `Refund of ${rupees(formattedValue, currency)} to ${label(destination)} sent for approval (Orders → Refunds).`
-                      : `Refund of ${rupees(formattedValue, currency)} to ${label(destination)} requested (${res.refund_reference}).`,
+                      ? `Refund of ${rupees(formattedValue, currency)}${destText} sent for approval (Orders → Refunds).`
+                      : `Refund of ${rupees(formattedValue, currency)}${destText} requested (${res.refund_reference}).`,
                   );
                 } else {
                   const res = await api<{
@@ -1084,7 +1725,7 @@ function RefundCard({
                       reason: effectiveReason,
                     }),
                   });
-                  setKey(crypto.randomUUID());
+                  setKey(createIdempotencyKey());
                   actions.refresh();
                   actions.notify(
                     res.approval_required

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 export type Row = { id: string; [key: string]: unknown };
 
-/** All 23 backend RBAC permission codes (`backend/app/modules/auth/rbac.py`). */
+/** All 25 backend RBAC permission codes (`backend/app/modules/auth/rbac.py`). */
 export type PermCode =
   | "kyc.review"
   | "drivers.manage"
@@ -20,12 +20,14 @@ export type PermCode =
   | "workspace.read"
   | "analytics.read"
   | "customers.manage"
+  | "customers.review"
   | "partners.manage"
   | "reports.read"
   | "data.import"
   | "data.export"
   | "marketing.manage"
   | "safety.manage"
+  | "app_versions.manage"
   | "staff.manage";
 
 export type AuthUser = {
@@ -160,13 +162,16 @@ export type Order = {
     tip_total?: string | null;
   };
   payment: {
-    payment_id: string;
+    payment_id: string | null;
     method: string;
     timing: string;
     status: string;
-    gateway_status: string;
+    gateway_status: string | null;
     paid_at: string | null;
     refunded_amount: string;
+    wallet_part?: string;
+    cash_part?: string | null;
+    hold_status?: string | null;
   };
   assigned_driver_id: string | null;
   assigned_driver_name?: string | null;

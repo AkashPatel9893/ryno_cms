@@ -43,14 +43,32 @@ type DeepLink = { href: string; label: string };
 function relatedLinksFor(
   entityType: string | null,
   entityId: string | null,
+  details: Record<string, string> | null,
   canAudit: boolean,
 ): DeepLink[] {
   if (!entityType) return [];
   const normalized = entityType.toLowerCase();
   const links: DeepLink[] = [];
 
-  if (normalized === "order" || normalized === "trip") {
-    links.push({ href: "/orders", label: "Open Orders" });
+  if (normalized === "order") {
+    if (entityId) {
+      links.push({
+        href: `/orders?order_id=${encodeURIComponent(entityId)}`,
+        label: "Open Order",
+      });
+    } else {
+      links.push({ href: "/orders", label: "Open Orders" });
+    }
+  } else if (normalized === "trip") {
+    const orderIdFromDetails = details?.order_id?.trim();
+    if (orderIdFromDetails) {
+      links.push({
+        href: `/orders?order_id=${encodeURIComponent(orderIdFromDetails)}`,
+        label: "Open Order",
+      });
+    } else {
+      links.push({ href: "/orders", label: "Open Orders" });
+    }
   } else if (
     normalized === "safety_incident" ||
     normalized === "safety" ||
@@ -68,7 +86,7 @@ function relatedLinksFor(
   } else if (normalized === "driver") {
     if (entityId) {
       links.push({
-        href: `/partners/drivers/${encodeURIComponent(entityId)}`,
+        href: `/partners/drivers/${encodeURIComponent(entityId)}/verification`,
         label: "Open Driver KYC",
       });
     }
@@ -211,6 +229,7 @@ function AlertDetailModal({
     ? relatedLinksFor(
         alert.related_entity_type,
         alert.related_entity_id,
+        alert.details,
         canAudit,
       )
     : [];
@@ -788,7 +807,7 @@ export function AlertsScreen({ actions }: ScreenProps) {
             </div>
 
             <Pager
-              count={filtered.length}
+              count={rawItems.length}
               cursor={currentCursor}
               next={nextCursor}
               onPrevious={() => setCursors((c) => c.slice(0, -1))}

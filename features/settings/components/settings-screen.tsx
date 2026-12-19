@@ -11,6 +11,7 @@ import {
 import { LoadState, Tabs } from "@/components/cms/ui";
 import { DashCard } from "@/components/cms/ops-ui";
 import type { ScreenProps } from "@/components/cms/screen-utils";
+import { AppVersionsPanel } from "./app-versions-panel";
 import { CheckoutPaymentsPanel } from "./checkout-payments-panel";
 import {
   displayRowsForSetting,
@@ -25,11 +26,24 @@ const sourceText: Record<SettingItem["source"], string> = {
   DEFAULT: "Built-in default",
 };
 
+type SettingsTabKey = "rules" | "payments" | "app_versions";
+
 export function SettingsScreen({ actions }: ScreenProps) {
   const { loaded, markets, activeMarket, can, canAny } = useWorkspace();
   const canRules = canAny("payouts.manage", "marketing.manage");
   const canPayments = can("payments.manage");
+  const canAppVersions = can("app_versions.manage");
   const timeZone = activeMarket?.timezone || "Asia/Kolkata";
+
+  const availableTabs: { key: SettingsTabKey; label: string }[] = [
+    ...(canRules ? [{ key: "rules" as const, label: "Business rules" }] : []),
+    ...(canPayments
+      ? [{ key: "payments" as const, label: "Checkout payments" }]
+      : []),
+    ...(canAppVersions
+      ? [{ key: "app_versions" as const, label: "App versions" }]
+      : []),
+  ];
 
   const [tab, setTab] = useState<number>(0);
   const [scope, setScope] = useState<string>(() => activeMarket?.id ?? "");
@@ -42,8 +56,13 @@ export function SettingsScreen({ actions }: ScreenProps) {
     ? `${selectedMarket.name} (${selectedMarket.code})`
     : "All markets (Global)";
 
-  const showRulesTab = canRules && (!canPayments || tab === 0);
-  const showPaymentsTab = canPayments && (!canRules || tab === 1);
+  const safeTabIndex = Math.min(tab, Math.max(0, availableTabs.length - 1));
+  const activeTabKey: SettingsTabKey | null =
+    availableTabs[safeTabIndex]?.key ?? null;
+
+  const showRulesTab = activeTabKey === "rules";
+  const showPaymentsTab = activeTabKey === "payments";
+  const showAppVersionsTab = activeTabKey === "app_versions";
 
   const rulesState = useApi<[SettingItem[]]>(
     [
@@ -52,14 +71,15 @@ export function SettingsScreen({ actions }: ScreenProps) {
     loaded && canRules && showRulesTab,
   );
 
-  if (loaded && !canRules && !canPayments) {
+  if (loaded && !canRules && !canPayments && !canAppVersions) {
     return (
       <AccessDenied
-        sectionLabel="Business rules & checkout payments"
+        sectionLabel="Business rules, checkout payments & app versions"
         requiredPerms={[
           "payouts.manage",
           "marketing.manage",
           "payments.manage",
+          "app_versions.manage",
         ]}
       />
     );
@@ -71,10 +91,10 @@ export function SettingsScreen({ actions }: ScreenProps) {
 
   return (
     <div className="orders">
-      {canRules && canPayments && (
+      {availableTabs.length > 1 && (
         <Tabs
-          items={["Business rules", "Checkout payments"]}
-          value={tab}
+          items={availableTabs.map((t) => t.label)}
+          value={safeTabIndex}
           onChange={setTab}
         />
       )}
@@ -165,6 +185,8 @@ export function SettingsScreen({ actions }: ScreenProps) {
       )}
 
       {showPaymentsTab && <CheckoutPaymentsPanel actions={actions} />}
+
+      {showAppVersionsTab && <AppVersionsPanel actions={actions} />}
 
       {editing && (
         <SettingEditorModal

@@ -41,7 +41,7 @@ async function readErrorPayload(
   return undefined;
 }
 
-function createIdempotencyKey(): string {
+export function createIdempotencyKey(): string {
   if (
     typeof crypto !== "undefined" &&
     typeof crypto.randomUUID === "function"

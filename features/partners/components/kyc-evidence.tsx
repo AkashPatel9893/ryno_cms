@@ -62,9 +62,9 @@ export type LightboxImage = {
   expiresAt?: string | null;
 };
 
-/** Only web links open in a browser; storage-internal schemes such as local:// do not. */
+/** Only web links (or proxied signed file paths) open in a browser; storage-internal schemes do not. */
 export function browserUrl(url: string | null | undefined): string | null {
-  return url && /^https?:\/\//i.test(url) ? url : null;
+  return url && /^(?:https?:\/\/|\/api\/v1\/files\/)/i.test(url) ? url : null;
 }
 
 /** Plain words for the per-document reason codes; other codes are spelled out as they are. */

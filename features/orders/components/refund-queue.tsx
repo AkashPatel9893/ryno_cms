@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   dateTime,
   label,
@@ -58,6 +59,9 @@ const statuses = [
 
 const RETRYABLE_STATUSES = new Set(["FAILED", "NEEDS_ATTENTION", "PROCESSING"]);
 const CLOSABLE_STATUSES = new Set(["FAILED", "NEEDS_ATTENTION"]);
+const IN_FLIGHT_REFUND_STATUSES = new Set(["REQUESTED", "PROCESSING"]);
+const IN_FLIGHT_REFUND_POLL_MS = 15_000;
+const QUEUE_REFUND_POLL_MS = 30_000;
 
 const tone = (status: string) =>
   status === "PROCESSED"
@@ -195,8 +199,28 @@ export function RefundQueue({ actions }: { actions: Actions }) {
       limit: "20",
     }).filter(([, v]) => v),
   );
-  const state = useApi<[RefundPage]>([`/admin/refunds?${params}`]);
+  const isFirstPage = cursors.length === 1 && !q;
+  const pollMsForPage = (pageData?: RefundPage): number | undefined => {
+    if (!isFirstPage) return undefined;
+    const items = pageData?.items ?? [];
+    if (items.some((r) => IN_FLIGHT_REFUND_STATUSES.has(r.status))) {
+      return IN_FLIGHT_REFUND_POLL_MS;
+    }
+    if (
+      status === "PENDING_APPROVAL" ||
+      IN_FLIGHT_REFUND_STATUSES.has(status)
+    ) {
+      return QUEUE_REFUND_POLL_MS;
+    }
+    return undefined;
+  };
+  const state = useApi<[RefundPage]>(
+    [`/admin/refunds?${params}`],
+    true,
+    (data) => pollMsForPage(data?.[0]),
+  );
   const page = state.data?.[0];
+  const pollMs = pollMsForPage(page);
   const total = page
     ? Object.values(page.status_counts).reduce((n, c) => n + c, 0)
     : 0;
@@ -205,6 +229,39 @@ export function RefundQueue({ actions }: { actions: Actions }) {
     <DashCard
       title="Refunds"
       sub="Ops agents can refund up to ₹1,000; larger refunds need finance or a super admin."
+      action={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {pollMs != null && (
+            <span
+              className="order-pill good"
+              title={`Auto-refreshing every ${pollMs / 1000}s`}
+            >
+              <span
+                className="live-dot motion-safe:animate-pulse"
+                style={{ width: 6, height: 6, background: "currentColor" }}
+                aria-hidden="true"
+              />
+              Live · updating
+            </span>
+          )}
+          <button
+            type="button"
+            className="dash-button inline-flex items-center gap-1.5"
+            onClick={actions.refresh}
+            disabled={state.fetching}
+            aria-busy={state.fetching}
+          >
+            <RefreshCw
+              size={13}
+              aria-hidden="true"
+              className={
+                state.fetching ? "motion-safe:animate-spin" : undefined
+              }
+            />
+            {state.fetching ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+      }
     >
       <div
         className="dash-segmented refund-statuses"

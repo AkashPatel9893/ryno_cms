@@ -37,7 +37,7 @@ type AreaRule = {
 };
 
 /**
- * Complete reference matrix covering all 23 backend RBAC permissions
+ * Complete reference matrix covering all 25 backend RBAC permissions
  * (`backend/app/modules/auth/rbac.py`).
  */
 const areas: AreaRule[] = [
@@ -136,6 +136,18 @@ const areas: AreaRule[] = [
     view: ["customers.manage"],
     edit: ["customers.manage"],
     what: "B2C/B2B customer registry and business accounts",
+  },
+  {
+    name: "Customer booking blocks",
+    view: ["customers.review"],
+    edit: ["customers.review"],
+    what: "Review, unblock or keep customer booking blocks after repeated cancellations",
+  },
+  {
+    name: "App force updates",
+    view: ["app_versions.manage"],
+    edit: ["app_versions.manage"],
+    what: "Minimum/latest mobile app versions, store links and force/soft update prompts",
   },
   {
     name: "Marketing & incentives",

@@ -106,12 +106,14 @@ export function useSupportLive(enabled: boolean) {
         },
       ];
     });
-    if (frame.type === "ticket_message") {
+    if (frame.type === "ticket_message" || frame.type === "ticket_created") {
       const message = frame.message as { sender_type?: string } | undefined;
-      void queryClient.invalidateQueries({
-        predicate: (q) =>
-          firstPath(q) === `/admin/support/tickets/${ticket.id}/messages`,
-      });
+      if (frame.type === "ticket_message" || message) {
+        void queryClient.invalidateQueries({
+          predicate: (q) =>
+            firstPath(q) === `/admin/support/tickets/${ticket.id}/messages`,
+        });
+      }
       if (
         message?.sender_type === "CUSTOMER" ||
         message?.sender_type === "DRIVER"

@@ -7,6 +7,7 @@ const ALLOWED_FIRST_SEGMENTS = new Set([
   "admin",
   "auth",
   "config",
+  "files",
   "payments",
   "trips",
   "vehicle-types",

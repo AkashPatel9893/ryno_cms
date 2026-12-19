@@ -341,3 +341,69 @@
 - **API / Schema / Contract Impact:** None.
 - **Verification Run:** tsc, eslint, prettier PASS. Fixes checked in the browser on live data. Playwright 22/22 PASS.
 - **Open Blockers / Handoff Notes:** Not changed (settings, not bugs): customer tips are off in Pricing, which is why the app shows no tip option. Six `DRIVER_GPS_LOST` alerts from 5–28 Nov are still open; ops can resolve them (not done here, it is a write). Document photos still "unavailable" (BACKEND_TODO B6). Not committed.
+
+---
+
+## CP-20261219-001 — Reviewed CMS Operations for Split Payments
+
+- **Timestamp:** 2026-12-19 00:47 IST
+- **Agent / API / Author:** Codex
+- **Branch:** `main`
+- **Status:** `AUDIT_ONLY`
+- **Follows up on:** Workspace `CP-20261218-001`
+- **Work Summary:**
+  - Current order register and detail support wallet holds, wallet and remainder amounts, live payment state, and split refund handling. Fare Cards support configurable commission.
+  - The existing business customer views do not implement the workbook's vendor intake, hub/POD payments and three-party notification flow.
+- **Files Touched / Created:**
+  - `checkpoint.md` — Appended this review.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** `git diff HEAD --check` and `tsc --noEmit --incremental false` passed. All six mocked cases in `pr33-pr34-parity.spec.ts` and `order-live-polling.spec.ts` passed on a fresh localhost server. A prior rerun against an existing server could not connect after it shut down.
+- **Open Blockers / Handoff Notes:** Live deployment and transactions were not exercised.
+
+---
+
+## CP-20261219-002 — CMS Order and Payment Test Recheck
+
+- **Timestamp:** 2026-12-19 01:05 IST
+- **Agent / API / Author:** Codex
+- **Branch:** main
+- **Status:** AUDIT_ONLY
+- **Follows up on:** CP-20261219-001
+- **Work Summary:** Re-ran PR #33–34 parity, order polling, order register and order audit tests against the current working tree.
+- **Files Touched / Created:** checkpoint.md. Test config and results were outside the checkout.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** Playwright passed all nine mocked cases in pr33-pr34-parity.spec.ts, order-live-polling.spec.ts, orders.spec.ts and order-audit.spec.ts on localhost. No live refund was sent.
+- **Open Blockers / Handoff Notes:** Enterprise intake and POD operations remain outside covered consumer tests.
+
+---
+
+## CP-20261219-003 — Staging Payment Test Preflight
+
+- **Timestamp:** 2026-12-19 01:22 IST
+- **Agent / API / Author:** Codex
+- **Branch:** main
+- **Status:** BLOCKED
+- **Follows up on:** CP-20261219-002
+- **Work Summary:** Checked this client's configured API target for the full-credit and split-payment staging trips. The shared remote host could not be verified as staging.
+- **Files Touched / Created:** checkpoint.md only.
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** Read-only configuration check. No staging trip or transaction was started.
+- **Open Blockers / Handoff Notes:** Need the confirmed staging URL and test account access.
+
+---
+
+## CP-20261219-004 — End-to-End Payment Flow CMS Access & Mocked Verification
+
+- **Timestamp:** 2026-12-19 02:15 IST
+- **Agent / API / Author:** Antigravity
+- **Branch:** main (HEAD `77cd15b` + preserved working tree; local Next.js dev server `http://localhost:3000` pointed at `https://54-252-167-25.sslip.io`)
+- **Status:** DONE
+- **Follows up on:** CP-20261219-003
+- **Work Summary:** Checked live Admin CMS access against the authorized backend and ran mocked Playwright verification for Cases 1–2 payment/split/polling coverage.
+  - **Live CMS Access:** Local CMS `/api/health` returned `200 {"status":"healthy","checks":{"database":"ok","redis":"ok"}}` against `https://54-252-167-25.sslip.io`, and `/api/v1/admin/orders` returned `401` unauthenticated. No admin credentials are stored in workspace `.env*` files, and Chrome DevTools attachment failed due to macOS `EPERM` on `DevToolsActivePort`. Live CMS inspection of `#ORD-261218-YJDRACJ6` and `#ORD-261218-GCLG8KMG` is therefore **BLOCKED** pending an authenticated admin session.
+  - **Mocked CMS E2E Verification:** Executed Playwright (`PW_CHANNEL=chrome`) against local CMS mocks covering full-wallet captured payment (`payment_split_mode: "wallet"`, `ORDER_WALLET_PART`), split `WALLET + CASH` payment records (`payment_split_mode: "split"`), `WALLET + UPI` over-refund protection, live order auto-polling from `AWAITING_PAYMENT` to terminal settled state, and order filtering/export — **8/8 passed**.
+  - **Case 4 (Workbook Gaps):** Confirmed CMS has no B2B POD payment-before-OTP intake/workflow or non-UPI top-up fee configuration (Blocked).
+- **Files Touched / Created:** `ryno_cms/checkpoint.md` only (all existing staged/unstaged changes preserved untouched).
+- **API / Schema / Contract Impact:** None.
+- **Verification Run:** `curl http://localhost:3000/api/health` (`200`), `curl http://localhost:3000/api/v1/admin/orders` (`401`), and `PW_CHANNEL=chrome pnpm exec playwright test tests/e2e/pr33-pr34-parity.spec.ts tests/e2e/order-live-polling.spec.ts tests/e2e/orders.spec.ts` (`6/6` + `2/2` = `8/8` passed, mocked).
+- **Open Blockers / Handoff Notes:** Provide test admin credentials or an authenticated CMS browser session to complete live CMS record verification for `#ORD-261218-YJDRACJ6` and `#ORD-261218-GCLG8KMG`.

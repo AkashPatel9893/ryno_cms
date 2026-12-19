@@ -47,11 +47,58 @@ export type DistanceBand = {
   per_km: string | number;
 };
 
+export type CommissionType =
+  "PERCENT" | "FIXED" | "PERCENT_PLUS_FIXED" | "PERCENT_MIN_MAX" | "SLABS";
+
+export type CommissionSlab = {
+  from_amount: string | number;
+  to_amount: string | number | null;
+  percent: string | number;
+};
+
 type EditableBand = {
   from_km: string;
   to_km: string;
   per_km: string;
 };
+
+type EditableCommissionSlab = {
+  from_amount: string;
+  to_amount: string;
+  percent: string;
+};
+
+const COMMISSION_TYPE_OPTIONS: {
+  value: CommissionType;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    value: "PERCENT",
+    label: "Percentage",
+    hint: "Flat % of the commission base (leave blank for no commission).",
+  },
+  {
+    value: "FIXED",
+    label: "Fixed per trip",
+    hint: "Fixed rupee fee per trip, never more than the commission base.",
+  },
+  {
+    value: "PERCENT_PLUS_FIXED",
+    label: "% + fixed",
+    hint: "Percentage of the commission base plus a fixed per-trip rupee fee.",
+  },
+  {
+    value: "PERCENT_MIN_MAX",
+    label: "% with min / max",
+    hint: "Percentage clamped to at least the minimum and/or at most the maximum rupee cap.",
+  },
+  {
+    value: "SLABS",
+    label: "Marginal slabs",
+    hint: "Progressive slabs starting at ₹0 (like income tax); final slab is open-ended.",
+  },
+];
 
 /** All 12 backend DRIVER_EARNED_COMPONENTS accepted in `commission_free_components`. */
 const COMMISSION_COMPONENTS: { value: string; label: string }[] = [
@@ -71,7 +118,7 @@ const COMMISSION_COMPONENTS: { value: string; label: string }[] = [
 
 const DEFAULT_COMMISSION_FREE = ["TOLL", "TIP"];
 
-/** The editable scalar fare-card fields, named as the backend names them. */
+/** The editable scalar fare-card fields (non-commission), named as the backend names them. */
 type Key =
   | "base_fare"
   | "km_included_in_base"
@@ -88,7 +135,6 @@ type Key =
   | "platform_fee"
   | "tax_percent"
   | "rounding_increment"
-  | "platform_commission_percent"
   | "cancellation_fee"
   | "cancellation_compensation_per_km";
 
@@ -101,6 +147,13 @@ type FareCard = Partial<Record<Key, string | null>> & {
   zone_id: string | null;
   zone_name?: string | null;
   distance_bands?: DistanceBand[] | null;
+  commission_type?: CommissionType;
+  platform_commission_percent?: string | null;
+  commission_fixed_amount?: string | null;
+  commission_min_amount?: string | null;
+  commission_max_amount?: string | null;
+  commission_slabs?: CommissionSlab[] | null;
+  commission_formula_text?: string;
   commission_free_components?: string[] | null;
   effective_from: string;
   effective_until?: string | null;
@@ -217,13 +270,6 @@ const fields: Field[] = [
     applies: "1 = whole rupees",
   },
   {
-    key: "platform_commission_percent",
-    name: "Platform commission",
-    unit: "%",
-    applies: "From the driver's share",
-    max: 100,
-  },
-  {
     key: "cancellation_fee",
     name: "Cancellation fee",
     unit: "₹",
@@ -252,12 +298,29 @@ function valuesOf(card: FareCard | undefined): Values {
   ) as Values;
 }
 
+function numStr(raw: string | number | null | undefined): string {
+  if (raw == null || raw === "") return "";
+  const n = Number(raw);
+  return Number.isFinite(n) ? String(n) : String(raw);
+}
+
 function editableBandsOf(card: FareCard | undefined): EditableBand[] {
   if (!card?.distance_bands?.length) return [];
   return card.distance_bands.map((b) => ({
     from_km: String(Number(b.from_km)),
     to_km: b.to_km == null ? "" : String(Number(b.to_km)),
     per_km: String(Number(b.per_km)),
+  }));
+}
+
+function editableCommissionSlabsOf(
+  card: FareCard | undefined,
+): EditableCommissionSlab[] {
+  if (!card?.commission_slabs?.length) return [];
+  return card.commission_slabs.map((s) => ({
+    from_amount: numStr(s.from_amount),
+    to_amount: s.to_amount == null ? "" : numStr(s.to_amount),
+    percent: numStr(s.percent),
   }));
 }
 
@@ -272,6 +335,153 @@ function sameBands(a: EditableBand[], b: EditableBand[]): boolean {
       same(band.to_km.trim(), b[i].to_km.trim()) &&
       same(band.per_km.trim(), b[i].per_km.trim()),
   );
+}
+
+function sameCommissionSlabs(
+  a: EditableCommissionSlab[],
+  b: EditableCommissionSlab[],
+): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(
+    (slab, i) =>
+      same(slab.from_amount.trim(), b[i].from_amount.trim()) &&
+      same(slab.to_amount.trim(), b[i].to_amount.trim()) &&
+      same(slab.percent.trim(), b[i].percent.trim()),
+  );
+}
+
+function validateCommissionSlabs(slabs: EditableCommissionSlab[]): string {
+  if (slabs.length < 1 || slabs.length > 20)
+    return "Add between 1 and 20 commission slabs.";
+  const firstFrom = Number(slabs[0].from_amount.trim());
+  if (
+    slabs[0].from_amount.trim() === "" ||
+    !Number.isFinite(firstFrom) ||
+    firstFrom !== 0
+  ) {
+    return "The first commission slab must start at ₹0.";
+  }
+  for (let i = 0; i < slabs.length; i++) {
+    const s = slabs[i];
+    const fromRaw = s.from_amount.trim();
+    const toRaw = s.to_amount.trim();
+    const pctRaw = s.percent.trim();
+    const from = Number(fromRaw);
+    const pct = Number(pctRaw);
+    if (!fromRaw || !Number.isFinite(from) || from < 0)
+      return `Commission slab ${i + 1}: "From" must be 0 or greater.`;
+    if (!pctRaw || !Number.isFinite(pct) || pct < 0 || pct > 100)
+      return `Commission slab ${i + 1}: percentage must be between 0 and 100.`;
+    const isLast = i === slabs.length - 1;
+    if (isLast) {
+      if (toRaw !== "")
+        return "The last commission slab must be open-ended (no upper limit).";
+    } else {
+      const to = Number(toRaw);
+      if (!toRaw || !Number.isFinite(to) || to <= from)
+        return `Commission slab ${i + 1}: "To" must be greater than "From".`;
+      const nextFrom = Number(slabs[i + 1].from_amount.trim());
+      if (!Number.isFinite(nextFrom) || nextFrom !== to)
+        return `Commission slabs must be contiguous: slab ${i + 2} must start at ₹${to}.`;
+    }
+  }
+  return "";
+}
+
+function validateCommissionFormula(args: {
+  commissionType: CommissionType;
+  percent: string;
+  fixed: string;
+  min: string;
+  max: string;
+  slabs: EditableCommissionSlab[];
+}): string {
+  const pctRaw = args.percent.trim();
+  const fixedRaw = args.fixed.trim();
+  const minRaw = args.min.trim();
+  const maxRaw = args.max.trim();
+  const pct = Number(pctRaw);
+  const fixed = Number(fixedRaw);
+  const min = Number(minRaw);
+  const max = Number(maxRaw);
+
+  const checkPct = (required: boolean) => {
+    if (!pctRaw)
+      return required
+        ? "Commission percentage is required for this formula."
+        : "";
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100)
+      return "Commission percentage must be between 0 and 100.";
+    return "";
+  };
+  const checkAmount = (
+    raw: string,
+    val: number,
+    fieldName: string,
+    required: boolean,
+  ) => {
+    if (!raw)
+      return required ? `${fieldName} is required for this formula.` : "";
+    if (!Number.isFinite(val) || val < 0)
+      return `${fieldName} must be 0 or greater.`;
+    return "";
+  };
+
+  if (args.commissionType === "PERCENT") {
+    return checkPct(false);
+  }
+  if (args.commissionType === "FIXED") {
+    return checkAmount(fixedRaw, fixed, "Fixed commission amount", true);
+  }
+  if (args.commissionType === "PERCENT_PLUS_FIXED") {
+    return (
+      checkPct(true) ||
+      checkAmount(fixedRaw, fixed, "Fixed commission amount", true)
+    );
+  }
+  if (args.commissionType === "PERCENT_MIN_MAX") {
+    const pctErr = checkPct(true);
+    if (pctErr) return pctErr;
+    if (!minRaw && !maxRaw) {
+      return "Percentage with min / max requires at least a minimum or a maximum amount.";
+    }
+    const minErr = checkAmount(minRaw, min, "Minimum commission", false);
+    if (minErr) return minErr;
+    const maxErr = checkAmount(maxRaw, max, "Maximum commission", false);
+    if (maxErr) return maxErr;
+    if (minRaw && maxRaw && min > max) {
+      return "Minimum commission cannot be greater than maximum commission.";
+    }
+    return "";
+  }
+  return validateCommissionSlabs(args.slabs);
+}
+
+/** Formats 23:30 in the market's local timezone as an ISO-8601 timestamp for night preview. */
+function nightTimestampInTimeZone(timeZone: string): string {
+  try {
+    const now = new Date();
+    const ymd = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    }).formatToParts(now);
+    const raw = parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+    const offset =
+      raw === "GMT"
+        ? "Z"
+        : (raw.match(/^GMT([+-]\d{2}:\d{2})$/)?.[1] ?? "+05:30");
+    return new Date(`${ymd}T23:30:00${offset}`).toISOString();
+  } catch {
+    const at = new Date();
+    at.setHours(23, 30, 0, 0);
+    return at.toISOString();
+  }
 }
 
 function sameStringSet(a: string[], b: string[]): boolean {
@@ -317,7 +527,13 @@ function formatBackendError(error: unknown): string {
       ? error.message
       : "Request failed. Try again.";
   }
-  const parts: string[] = [error.message];
+  const prefix =
+    error.code === "INVALID_COMMISSION_FORMULA"
+      ? "Invalid commission formula: "
+      : error.code === "INVALID_COMMISSION_SLABS"
+        ? "Invalid commission slabs: "
+        : "";
+  const parts: string[] = [`${prefix}${error.message}`];
   const details = error.details;
   if (Array.isArray(details)) {
     const items = details
@@ -356,8 +572,11 @@ function formatBackendError(error: unknown): string {
 type Preview = {
   version: number;
   currency?: string;
+  commission_type?: CommissionType;
+  commission_formula_text?: string;
   results: {
     distance_km: string;
+    billable_distance_km?: string;
     ride_minutes: string;
     lines: { component_type: string; description: string; amount: string }[];
     subtotal: string;
@@ -429,6 +648,13 @@ function Editor({
   const initialMode: "flat" | "bands" =
     base?.distance_bands && base.distance_bands.length > 0 ? "bands" : "flat";
   const initialBands = editableBandsOf(base);
+  const initialCommissionType: CommissionType =
+    base?.commission_type ?? "PERCENT";
+  const initialCommPercent = numStr(base?.platform_commission_percent);
+  const initialCommFixed = numStr(base?.commission_fixed_amount);
+  const initialCommMin = numStr(base?.commission_min_amount);
+  const initialCommMax = numStr(base?.commission_max_amount);
+  const initialCommSlabs = editableCommissionSlabsOf(base);
   const initialUseDefaultCommission = base?.commission_free_components == null;
   const initialCommissionList =
     base?.commission_free_components ?? DEFAULT_COMMISSION_FREE;
@@ -441,6 +667,16 @@ function Editor({
   );
   const [bands, setBands] = useState<EditableBand[]>(() =>
     initialBands.length > 0 ? initialBands : [],
+  );
+  const [commissionType, setCommissionType] = useState<CommissionType>(
+    initialCommissionType,
+  );
+  const [commPercent, setCommPercent] = useState<string>(initialCommPercent);
+  const [commFixed, setCommFixed] = useState<string>(initialCommFixed);
+  const [commMin, setCommMin] = useState<string>(initialCommMin);
+  const [commMax, setCommMax] = useState<string>(initialCommMax);
+  const [commSlabs, setCommSlabs] = useState<EditableCommissionSlab[]>(() =>
+    initialCommSlabs.length > 0 ? initialCommSlabs : [],
   );
   const [commissionUseDefault, setCommissionUseDefault] = useState<boolean>(
     initialUseDefaultCommission,
@@ -477,6 +713,21 @@ function Editor({
     distanceMode !== initialMode ||
     (distanceMode === "bands" && !sameBands(bands, initialBands));
 
+  const commissionFormulaChanged =
+    commissionType !== initialCommissionType ||
+    (commissionType === "PERCENT" &&
+      !same(commPercent.trim(), initialCommPercent)) ||
+    (commissionType === "FIXED" && !same(commFixed.trim(), initialCommFixed)) ||
+    (commissionType === "PERCENT_PLUS_FIXED" &&
+      (!same(commPercent.trim(), initialCommPercent) ||
+        !same(commFixed.trim(), initialCommFixed))) ||
+    (commissionType === "PERCENT_MIN_MAX" &&
+      (!same(commPercent.trim(), initialCommPercent) ||
+        !same(commMin.trim(), initialCommMin) ||
+        !same(commMax.trim(), initialCommMax))) ||
+    (commissionType === "SLABS" &&
+      !sameCommissionSlabs(commSlabs, initialCommSlabs));
+
   const commissionChanged =
     commissionUseDefault !== initialUseDefaultCommission ||
     (!commissionUseDefault &&
@@ -492,6 +743,7 @@ function Editor({
   const totalChangeCount =
     changedFields.length +
     (bandsChanged ? 1 : 0) +
+    (commissionFormulaChanged ? 1 : 0) +
     (commissionChanged ? 1 : 0) +
     (nameChanged ? 1 : 0) +
     (effectiveFromChanged ? 1 : 0);
@@ -525,6 +777,14 @@ function Editor({
       : "";
 
   const bandError = distanceMode === "bands" ? validateBands(bands) : "";
+  const commissionFormulaError = validateCommissionFormula({
+    commissionType,
+    percent: commPercent,
+    fixed: commFixed,
+    min: commMin,
+    max: commMax,
+    slabs: commSlabs,
+  });
 
   const baseFareRaw = values.base_fare.trim();
   const baseFareValid =
@@ -544,7 +804,11 @@ function Editor({
       : invalid.max != null
         ? `${invalid.name} must be between 0 and ${invalid.max}.`
         : `${invalid.name} must be 0 or greater.`
-    : nightError || flatDistanceError || bandError || effectiveFromError;
+    : nightError ||
+      flatDistanceError ||
+      bandError ||
+      commissionFormulaError ||
+      effectiveFromError;
 
   const ready = baseFareValid && !validationMessage && !busy;
 
@@ -606,6 +870,62 @@ function Editor({
     });
   }
 
+  function switchCommissionType(next: CommissionType) {
+    setCommissionType(next);
+    if (next === "SLABS" && commSlabs.length === 0) {
+      const seedPct = commPercent.trim() || "15";
+      setCommSlabs([
+        { from_amount: "0", to_amount: "200", percent: seedPct },
+        { from_amount: "200", to_amount: "", percent: "20" },
+      ]);
+    }
+  }
+
+  function updateCommSlab(idx: number, patch: Partial<EditableCommissionSlab>) {
+    setCommSlabs((prev) => {
+      const next = prev.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+      if (patch.to_amount !== undefined && idx + 1 < next.length) {
+        next[idx + 1] = { ...next[idx + 1], from_amount: patch.to_amount };
+      }
+      return next;
+    });
+  }
+
+  function addCommSlab() {
+    setCommSlabs((prev) => {
+      if (prev.length >= 20) return prev;
+      if (prev.length === 0) {
+        return [{ from_amount: "0", to_amount: "", percent: "15" }];
+      }
+      const last = prev[prev.length - 1];
+      const start = Number(last.from_amount);
+      const splitAt = Number.isFinite(start) ? String(start + 200) : "200";
+      return prev.slice(0, -1).concat([
+        { ...last, to_amount: splitAt },
+        { from_amount: splitAt, to_amount: "", percent: last.percent || "20" },
+      ]);
+    });
+  }
+
+  function removeCommSlab(idx: number) {
+    setCommSlabs((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((_, i) => i !== idx);
+      for (let i = 0; i < next.length; i++) {
+        if (i === 0) {
+          next[i] = { ...next[i], from_amount: "0" };
+        }
+        if (i === next.length - 1) {
+          next[i] = { ...next[i], to_amount: "" };
+        }
+        if (i > 0 && next[i - 1].to_amount !== "") {
+          next[i] = { ...next[i], from_amount: next[i - 1].to_amount };
+        }
+      }
+      return next;
+    });
+  }
+
   function toggleCommissionComponent(code: string) {
     const current = commissionUseDefault
       ? [...DEFAULT_COMMISSION_FREE]
@@ -652,13 +972,14 @@ function Editor({
     setPreviewBusy(true);
     setPreviewError("");
     try {
-      const at = new Date();
-      if (useNight) at.setHours(23, 30, 0, 0);
+      const atIso = useNight
+        ? nightTimestampInTimeZone(market.timezone || "Asia/Kolkata")
+        : new Date().toISOString();
       const res = await post<Preview>("/admin/fare-rules/preview", {
         plan_id: planId,
         trips: [{ distance_km: dKm, ride_minutes: rMin }],
         stop_count: stops,
-        at: at.toISOString(),
+        at: atIso,
         apply_surge: useSurge,
         priority: usePriority,
       });
@@ -700,6 +1021,33 @@ function Editor({
           const incRaw = values.km_included_in_base.trim();
           body.per_km_after = perKmRaw === "" ? null : perKmRaw;
           body.km_included_in_base = incRaw === "" ? null : incRaw;
+        }
+
+        if (!base || commissionFormulaChanged) {
+          body.commission_type = commissionType;
+          const pctRaw = commPercent.trim();
+          const fixedRaw = commFixed.trim();
+          const minRaw = commMin.trim();
+          const maxRaw = commMax.trim();
+          if (commissionType === "PERCENT") {
+            body.platform_commission_percent = pctRaw === "" ? null : pctRaw;
+          } else if (commissionType === "FIXED") {
+            body.commission_fixed_amount = fixedRaw;
+          } else if (commissionType === "PERCENT_PLUS_FIXED") {
+            body.platform_commission_percent = pctRaw;
+            body.commission_fixed_amount = fixedRaw;
+          } else if (commissionType === "PERCENT_MIN_MAX") {
+            body.platform_commission_percent = pctRaw;
+            body.commission_min_amount = minRaw === "" ? null : minRaw;
+            body.commission_max_amount = maxRaw === "" ? null : maxRaw;
+          } else if (commissionType === "SLABS") {
+            body.commission_slabs = commSlabs.map((s, idx) => ({
+              from_amount: s.from_amount.trim(),
+              to_amount:
+                idx === commSlabs.length - 1 ? null : s.to_amount.trim(),
+              percent: s.percent.trim(),
+            }));
+          }
         }
 
         if (!base) {
@@ -998,6 +1346,238 @@ function Editor({
           </table>
         </div>
 
+        {/* Configurable Driver Commission Formula (PR #34 §17.1) */}
+        <div className="mt-4 rounded-lg border border-[var(--line)] p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Driver commission formula
+              </h3>
+              <p className="text-[11px] text-[var(--muted)]">
+                {COMMISSION_TYPE_OPTIONS.find((o) => o.value === commissionType)
+                  ?.hint ?? ""}
+              </p>
+              {base?.commission_formula_text && (
+                <p className="mt-1 text-xs font-medium text-[var(--ink)]">
+                  Saved formula: {base.commission_formula_text}
+                </p>
+              )}
+            </div>
+            <div
+              className="dash-segmented flex-wrap"
+              role="group"
+              aria-label="Commission type"
+            >
+              {COMMISSION_TYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={commissionType === opt.value}
+                  className={commissionType === opt.value ? "active" : ""}
+                  disabled={busy}
+                  onClick={() => switchCommissionType(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {commissionType !== "SLABS" ? (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {(commissionType === "PERCENT" ||
+                commissionType === "PERCENT_PLUS_FIXED" ||
+                commissionType === "PERCENT_MIN_MAX") && (
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-[var(--muted)]">
+                    Commission percentage (%)
+                    {commissionType === "PERCENT" ? " (blank = none)" : ""}
+                  </span>
+                  <span className="pricing-input">
+                    <input
+                      inputMode="decimal"
+                      aria-label="Platform commission"
+                      placeholder={
+                        commissionType === "PERCENT" ? "0–100" : "20"
+                      }
+                      value={commPercent}
+                      disabled={busy}
+                      onChange={(e) => setCommPercent(e.target.value)}
+                    />
+                    <small>%</small>
+                  </span>
+                </label>
+              )}
+
+              {(commissionType === "FIXED" ||
+                commissionType === "PERCENT_PLUS_FIXED") && (
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-[var(--muted)]">
+                    Fixed commission per trip ({currency})
+                  </span>
+                  <span className="pricing-input">
+                    <input
+                      inputMode="decimal"
+                      aria-label="Fixed commission per trip"
+                      placeholder="40"
+                      value={commFixed}
+                      disabled={busy}
+                      onChange={(e) => setCommFixed(e.target.value)}
+                    />
+                    <small>₹</small>
+                  </span>
+                </label>
+              )}
+
+              {commissionType === "PERCENT_MIN_MAX" && (
+                <>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-[var(--muted)]">
+                      Minimum commission ({currency}, optional if max set)
+                    </span>
+                    <span className="pricing-input">
+                      <input
+                        inputMode="decimal"
+                        aria-label="Minimum commission"
+                        placeholder="20"
+                        value={commMin}
+                        disabled={busy}
+                        onChange={(e) => setCommMin(e.target.value)}
+                      />
+                      <small>₹</small>
+                    </span>
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-[var(--muted)]">
+                      Maximum commission ({currency}, optional if min set)
+                    </span>
+                    <span className="pricing-input">
+                      <input
+                        inputMode="decimal"
+                        aria-label="Maximum commission"
+                        placeholder="60"
+                        value={commMax}
+                        disabled={busy}
+                        onChange={(e) => setCommMax(e.target.value)}
+                      />
+                      <small>₹</small>
+                    </span>
+                  </label>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="mt-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--muted)]">
+                  Marginal commission slabs ({commSlabs.length}/20)
+                </span>
+                <button
+                  type="button"
+                  className="dash-button pricing-icon-button"
+                  disabled={busy || commSlabs.length >= 20}
+                  onClick={addCommSlab}
+                >
+                  <Plus size={13} aria-hidden="true" /> Add commission slab
+                </button>
+              </div>
+              <div className="orders-table-wrap">
+                <table className="dash-table pricing-table">
+                  <thead>
+                    <tr>
+                      <th>Slab</th>
+                      <th>From ({currency})</th>
+                      <th>To ({currency})</th>
+                      <th>Commission (%)</th>
+                      <th aria-label="Remove commission slab" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {commSlabs.map((s, idx) => {
+                      const isLast = idx === commSlabs.length - 1;
+                      return (
+                        <tr key={idx}>
+                          <td className="drivers-hint">#{idx + 1}</td>
+                          <td>
+                            <span className="pricing-input">
+                              <input
+                                inputMode="decimal"
+                                aria-label={`Commission slab ${idx + 1} from amount`}
+                                value={s.from_amount}
+                                disabled
+                                onChange={(e) =>
+                                  updateCommSlab(idx, {
+                                    from_amount: e.target.value,
+                                  })
+                                }
+                              />
+                              <small>₹</small>
+                            </span>
+                          </td>
+                          <td>
+                            {isLast ? (
+                              <span className="drivers-hint">
+                                ∞ (open-ended)
+                              </span>
+                            ) : (
+                              <span className="pricing-input">
+                                <input
+                                  inputMode="decimal"
+                                  aria-label={`Commission slab ${idx + 1} to amount`}
+                                  value={s.to_amount}
+                                  disabled={busy}
+                                  onChange={(e) =>
+                                    updateCommSlab(idx, {
+                                      to_amount: e.target.value,
+                                    })
+                                  }
+                                />
+                                <small>₹</small>
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="pricing-input">
+                              <input
+                                inputMode="decimal"
+                                aria-label={`Commission slab ${idx + 1} percent`}
+                                value={s.percent}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  updateCommSlab(idx, {
+                                    percent: e.target.value,
+                                  })
+                                }
+                              />
+                              <small>%</small>
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="dash-button drivers-danger"
+                              aria-label={`Remove commission slab ${idx + 1}`}
+                              disabled={busy || commSlabs.length <= 1}
+                              onClick={() => removeCommSlab(idx)}
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="drivers-hint mt-1.5">
+                First slab starts at ₹0. Each slab&apos;s % applies only to the
+                part of the commission base inside that bracket; commission is
+                always capped at the base.
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Commission-free components multi-select chips */}
         <div className="mt-4 rounded-lg border border-[var(--line)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1264,6 +1844,15 @@ function Editor({
 
               {preview && preview.version === previewCard.version && result && (
                 <>
+                  {result.billable_distance_km != null && (
+                    <p className="drivers-hint mt-2">
+                      Route {Number(result.distance_km)} km →{" "}
+                      <strong>
+                        Billed as {Number(result.billable_distance_km)} km
+                      </strong>{" "}
+                      (whole-km rounding)
+                    </p>
+                  )}
                   <dl className="pricing-lines">
                     {result.lines.map((l, i) => (
                       <div key={l.component_type + i}>
@@ -1297,9 +1886,22 @@ function Editor({
                   <p className="pricing-driver">
                     Driver earns {rupees(result.driver_earns, previewCurrency)}
                     {Number(result.commission_amount) > 0
-                      ? ` after ${Number(result.commission_percent)}% commission (${rupees(result.commission_amount, previewCurrency)})`
+                      ? preview.commission_type &&
+                        preview.commission_type !== "PERCENT"
+                        ? ` after ${rupees(result.commission_amount, previewCurrency)} commission (${Number(result.commission_percent)}% effective)`
+                        : ` after ${Number(result.commission_percent)}% commission (${rupees(result.commission_amount, previewCurrency)})`
                       : ""}
                   </p>
+                  {preview.commission_formula_text && (
+                    <p className="drivers-hint mt-1">
+                      {preview.commission_type && (
+                        <span className="order-pill mr-1.5">
+                          {label(preview.commission_type)}
+                        </span>
+                      )}
+                      {preview.commission_formula_text}
+                    </p>
+                  )}
                 </>
               )}
               <p className="drivers-hint">
@@ -1319,6 +1921,7 @@ function Editor({
                   <tr>
                     <th>Version</th>
                     <th>Status</th>
+                    <th>Commission</th>
                     <th>From</th>
                   </tr>
                 </thead>
@@ -1339,6 +1942,14 @@ function Editor({
                         >
                           {v.is_live ? "Live" : label(v.status)}
                         </span>
+                      </td>
+                      <td>
+                        <small>
+                          {v.commission_formula_text ||
+                            (v.platform_commission_percent != null
+                              ? `${Number(v.platform_commission_percent)}%`
+                              : "No commission")}
+                        </small>
                       </td>
                       <td className="orders-date">
                         {dateTime(
